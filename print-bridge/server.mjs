@@ -12,6 +12,7 @@ const config = {
   printerPort: Number(process.env.PRINT_BRIDGE_PRINTER_PORT || 9100),
   printerName: process.env.PRINT_BRIDGE_PRINTER_NAME || '',
   paperWidth: Number(process.env.PRINT_BRIDGE_PAPER_WIDTH || 42),
+  preCutFeedLines: Math.max(0, Math.min(Number(process.env.PRINT_BRIDGE_PRE_CUT_FEED_LINES || 6), 255)),
   encoding: String(process.env.PRINT_BRIDGE_ENCODING || 'ascii').toLowerCase(),
   origin: process.env.PRINT_BRIDGE_ALLOWED_ORIGINS || '*',
 };
@@ -87,11 +88,14 @@ const formatReceipt = (text) => {
   const width = config.paperWidth === 32 ? 32 : 42;
   const source = config.encoding === 'utf8' ? String(text) : transliterate(text);
   const lines = source.replace(/\r/g, '').split('\n').flatMap((line) => wrapLine(line, width));
-  const content = Buffer.from(`${lines.join('\n')}\n\n`, config.encoding === 'utf8' ? 'utf8' : 'ascii');
+  const content = Buffer.from(`${lines.join('\n')}\n`, config.encoding === 'utf8' ? 'utf8' : 'ascii');
   return Buffer.concat([
     Buffer.from([0x1b, 0x40]),
     Buffer.from([0x1b, 0x61, 0x00]),
     content,
+    // ESC d n: feed n lines before the cut. Six lines is the validated VPP
+    // ZYWELL K80 setting and prevents the receipt from being cut too high.
+    Buffer.from([0x1b, 0x64, config.preCutFeedLines]),
     Buffer.from([0x1d, 0x56, 0x00]),
   ]);
 };
@@ -185,6 +189,7 @@ const printerInfo = () => ({
   port: config.mode === 'network' ? config.printerPort : null,
   name: config.printerName || null,
   paperWidth: config.paperWidth,
+  preCutFeedLines: config.preCutFeedLines,
 });
 
 const listSystemPrinters = () => new Promise((resolve) => {

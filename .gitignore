@@ -11,5 +11,7 @@ coverage/
 !.env.prod.example
 !.env.saas.example
 !.env.print-bridge.example
+print-bridge/bridge.env
+print-bridge/start-print-bridge.vbs
 data/
 backups/

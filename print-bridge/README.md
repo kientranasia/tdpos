@@ -1,5 +1,7 @@
 # HKD Smart Print Bridge (offline)
 
+Runbook triển khai Windows VPP đầy đủ: [`docs/offline-windows-vpp-print-bridge-runbook.md`](../docs/offline-windows-vpp-print-bridge-runbook.md).
+
 Print Bridge là dịch vụ nhỏ chạy trên máy chủ cài bản offline. HKD Smart gửi nội dung phiếu qua cùng hostname HTTPS; bridge chuyển nội dung đó tới máy in nhiệt mạng (TCP/9100) hoặc máy in đã cài trên Windows.
 
 ## Cài trên Windows
@@ -32,6 +34,8 @@ PRINT_BRIDGE_PRINTER_NAME=EPSON TM-T82
 ```
 
 Bridge dùng raw printing để không mở hộp thoại in. Với máy in nhiệt, nên chọn đúng khổ 80mm/58mm trong `PRINT_BRIDGE_PAPER_WIDTH` (42 hoặc 32 ký tự).
+
+Bridge gửi `ESC d 6` trước lệnh cắt `GS V 0`; sáu dòng feed này là cấu hình đã kiểm thử với ZYWELL K80 tại VPP. Có thể đổi bằng `PRINT_BRIDGE_PRE_CUT_FEED_LINES` nếu một mẫu máy in khác cần căn chỉnh.
 
 ## Kiểm tra
 
