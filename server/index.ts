@@ -6,7 +6,7 @@ import morgan from 'morgan';
 import { controlDb, db, tenantRegistry } from './db';
 import * as schema from './schema';
 import { eq, desc, and, sql, inArray, ne, or, asc } from 'drizzle-orm';
-import { v4 as uuid } from 'uuid';
+import { v4 as uuid, validate as isUuid } from 'uuid';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
@@ -430,6 +430,51 @@ const canViewTransaction = (req: Request, row: { actorId?: string | null; create
 );
 
 const canReadCatalog = (req: Request) => hasPermission(req, 'inventory.view') || hasPermission(req, 'sales.view') || hasPermission(req, 'dashboard.view');
+/**
+ * Resolve references sent by older/offline clients back to the canonical
+ * product row. Product IDs are the only value persisted in relationships, but
+ * older clients could submit a SKU/barcode/source code after a product was
+ * created or imported. Accepting those references here keeps stock and
+ * purchase writes safe while still enforcing tenant isolation.
+ */
+const productForReference = async (tenantId: string, reference: unknown) => {
+  const value = String(reference ?? '').trim();
+  if (!value) return null;
+
+  const byId = await db.select().from(schema.products).where(and(
+    eq(schema.products.id, value),
+    eq(schema.products.tenantId, tenantId),
+  )).get();
+  if (byId) return byId;
+
+  const normalized = value.toLowerCase();
+  const baseMatches = await db.select({ id: schema.products.id }).from(schema.products).where(and(
+    eq(schema.products.tenantId, tenantId),
+    or(
+      sql`lower(coalesce(${schema.products.sku}, '')) = ${normalized}`,
+      sql`lower(coalesce(${schema.products.barcode}, '')) = ${normalized}`,
+      sql`lower(coalesce(${schema.products.sourceCode}, '')) = ${normalized}`,
+    ),
+  )).limit(2).all();
+  const unitMatches = await db.select({ productId: schema.productUnits.productId }).from(schema.productUnits).where(and(
+    eq(schema.productUnits.tenantId, tenantId),
+    eq(schema.productUnits.active, true),
+    or(
+      sql`lower(coalesce(${schema.productUnits.sku}, '')) = ${normalized}`,
+      sql`lower(coalesce(${schema.productUnits.barcode}, '')) = ${normalized}`,
+      sql`lower(coalesce(${schema.productUnits.sourceCode}, '')) = ${normalized}`,
+    ),
+  )).limit(2).all();
+  const productIds = Array.from(new Set([
+    ...baseMatches.map((row) => row.id),
+    ...unitMatches.map((row) => row.productId),
+  ].filter(Boolean)));
+  if (productIds.length !== 1) return null;
+  return db.select().from(schema.products).where(and(
+    eq(schema.products.id, productIds[0]),
+    eq(schema.products.tenantId, tenantId),
+  )).get();
+};
 const redactProductForUser = (req: Request, product: any) => {
   if (hasPermission(req, 'inventory.view_cost')) return product;
   return {
@@ -1882,12 +1927,9 @@ app.get('/api/price-lists', async (req, res) => {
 app.put('/api/price-lists/product-prices', async (req, res) => {
   try {
     if (!ensureAnyPermission(req, res, ['inventory.manage_pricing', 'purchases.create'])) return;
-    const productId = String(req.body?.productId || '').trim();
+    const productReference = String(req.body?.productId || '').trim();
     const requestedPrices = Array.isArray(req.body?.prices) ? req.body.prices : [];
-    const product = await db.select().from(schema.products).where(and(
-      eq(schema.products.id, productId),
-      eq(schema.products.tenantId, req.user.tenantId),
-    )).get();
+    const product = await productForReference(req.user.tenantId, productReference);
     if (!product) return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
     if (product.productType === 'combo') return res.status(400).json({ error: 'Không thiết lập giá nhập cho sản phẩm combo' });
     if (requestedPrices.length > 200) return res.status(400).json({ error: 'Số dòng giá vượt quá giới hạn cho phép' });
@@ -2031,7 +2073,7 @@ app.put('/api/price-lists/:id/items', async (req, res) => {
     await db.transaction(async (tx) => {
       await tx.delete(schema.priceListItems).where(eq(schema.priceListItems.priceListId, list.id)).run();
       for (const item of items) {
-        const product = await tx.select().from(schema.products).where(and(eq(schema.products.id, item.productId), eq(schema.products.tenantId, req.user.tenantId))).get();
+        const product = await productForReference(req.user.tenantId, item.productId);
         const price = Number(item.price);
         const factor = Number(item.unitFactor || 1);
         if (!product || !item.unitName || !Number.isFinite(price) || price < 0 || !Number.isFinite(factor) || factor <= 0) continue;
@@ -2186,8 +2228,7 @@ app.get('/api/products/import-history/:batchId/issues', async (req, res) => {
 app.get('/api/products/:id', async (req, res) => {
   try {
     if (!ensureAnyPermission(req, res, ['inventory.view', 'sales.view'])) return;
-    const product = await db.select().from(schema.products)
-      .where(and(eq(schema.products.id, req.params.id), eq(schema.products.tenantId, req.user.tenantId))).get();
+    const product = await productForReference(req.user.tenantId, req.params.id);
     if (!product) return res.status(404).json({ error: 'Product not found' });
     res.json(redactProductForUser(req, await withStockAvailability(req.user.tenantId, product, await loadDefaultPriceLookup(req.user.tenantId))));
   } catch (err) {
@@ -2199,7 +2240,7 @@ app.get('/api/products/:id', async (req, res) => {
 app.get('/api/products/:id/units', async (req, res) => {
   try {
     if (!ensureAnyPermission(req, res, ['inventory.view', 'sales.view'])) return;
-    const product = await db.select().from(schema.products).where(and(eq(schema.products.id, req.params.id), eq(schema.products.tenantId, req.user.tenantId))).get();
+    const product = await productForReference(req.user.tenantId, req.params.id);
     if (!product) return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
     const units = await productUnitsFor(req.user.tenantId, product, await loadDefaultPriceLookup(req.user.tenantId));
     res.json(hasPermission(req, 'inventory.view_cost') ? units : units.map((unit: any) => ({ ...unit, purchasePrice: 0 })));
@@ -2209,7 +2250,7 @@ app.get('/api/products/:id/units', async (req, res) => {
 app.put('/api/products/:id/units', async (req, res) => {
   try {
     if (!ensurePermission(req, res, 'inventory.manage_pricing')) return;
-    const product = await db.select().from(schema.products).where(and(eq(schema.products.id, req.params.id), eq(schema.products.tenantId, req.user.tenantId))).get();
+    const product = await productForReference(req.user.tenantId, req.params.id);
     if (!product) return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
     const units = Array.isArray(req.body?.units) ? req.body.units : [];
     await db.transaction(async (tx) => {
@@ -2247,7 +2288,7 @@ app.put('/api/products/:id/units', async (req, res) => {
 
 app.get('/api/products/:id/components', async (req, res) => {
   try {
-    const product = await db.select().from(schema.products).where(and(eq(schema.products.id, req.params.id), eq(schema.products.tenantId, req.user.tenantId))).get();
+    const product = await productForReference(req.user.tenantId, req.params.id);
     if (!product) return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
     const rows = await productComponentsFor(req.user.tenantId, product.id);
     res.json(await Promise.all(rows.map(async (row) => ({ ...row, component: await db.select().from(schema.products).where(eq(schema.products.id, row.componentProductId)).get() || null }))));
@@ -2257,7 +2298,7 @@ app.get('/api/products/:id/components', async (req, res) => {
 app.put('/api/products/:id/components', async (req, res) => {
   try {
     if (!ensurePermission(req, res, 'inventory.manage_pricing')) return;
-    const combo = await db.select().from(schema.products).where(and(eq(schema.products.id, req.params.id), eq(schema.products.tenantId, req.user.tenantId))).get();
+    const combo = await productForReference(req.user.tenantId, req.params.id);
     if (!combo) return res.status(404).json({ error: 'Không tìm thấy sản phẩm' });
     const components = Array.isArray(req.body?.components) ? req.body.components : [];
     if (combo.productType !== 'combo' && components.length) return res.status(409).json({ error: 'Chỉ sản phẩm combo mới có thành phần' });
@@ -2934,8 +2975,16 @@ app.post('/api/products', async (req, res) => {
     const fields = pickProductFields(req.body);
     if (!fields.name || !fields.sku || !fields.category || !fields.unit) return res.status(400).json({ error: 'Tên, SKU, danh mục và đơn vị tính là bắt buộc.' });
     const nullableText = (value: unknown) => value === undefined || value === null || String(value).trim() === '' ? null : String(value).trim();
+    // Keep older offline web bundles working: before the API became the sole
+    // ID owner, the client sent a temporary UUID and immediately reused it
+    // for units/prices. Reuse it only when it is a valid, unused UUID; newer
+    // clients omit it and continue to receive a server-generated ID.
+    const requestedId = typeof req.body?.id === 'string' && isUuid(req.body.id) ? req.body.id : null;
+    const requestedIdInUse = requestedId
+      ? await db.select({ id: schema.products.id }).from(schema.products).where(eq(schema.products.id, requestedId)).get()
+      : null;
     const product = {
-      id: uuid(),
+      id: requestedId && !requestedIdInUse ? requestedId : uuid(),
       tenantId: req.user.tenantId,
       sku: String(fields.sku),
       name: String(fields.name),
@@ -2970,15 +3019,14 @@ app.post('/api/products', async (req, res) => {
 app.patch('/api/products/:id', async (req, res) => {
   try {
     if (!ensurePermission(req, res, 'inventory.update')) return;
-    const product = await db.select().from(schema.products)
-      .where(and(eq(schema.products.id, req.params.id), eq(schema.products.tenantId, req.user.tenantId))).get();
+    const product = await productForReference(req.user.tenantId, req.params.id);
     if (!product) return res.status(404).json({ error: 'Product not found' });
     const updates = pickProductFields(req.body);
     delete updates.stock;
     delete updates.tenantId;
     if (!Object.keys(updates).length) return res.status(400).json({ error: 'Không có trường hợp lệ để cập nhật.' });
-    await db.update(schema.products).set(updates).where(eq(schema.products.id, req.params.id)).run();
-    const updated = await db.select().from(schema.products).where(eq(schema.products.id, req.params.id)).get();
+    await db.update(schema.products).set(updates).where(and(eq(schema.products.id, product.id), eq(schema.products.tenantId, req.user.tenantId))).run();
+    const updated = await db.select().from(schema.products).where(and(eq(schema.products.id, product.id), eq(schema.products.tenantId, req.user.tenantId))).get();
     if (!updated) return res.status(404).json({ error: 'Product not found' });
     res.json(updated);
   } catch (err) {
@@ -2990,15 +3038,14 @@ app.patch('/api/products/:id', async (req, res) => {
 app.delete('/api/products/:id', async (req, res) => {
   try {
     if (!ensurePermission(req, res, 'inventory.delete')) return;
-    const product = await db.select().from(schema.products)
-      .where(and(eq(schema.products.id, req.params.id), eq(schema.products.tenantId, req.user.tenantId))).get();
+    const product = await productForReference(req.user.tenantId, req.params.id);
     if (!product) return res.status(404).json({ error: 'Product not found' });
     // Products referenced by invoices, stock cards, price lists, or combos
     // must remain available for historical reporting. Mark them inactive so
     // they disappear from the active catalog without breaking those records.
     await db.update(schema.products)
       .set({ status: 'inactive' })
-      .where(and(eq(schema.products.id, req.params.id), eq(schema.products.tenantId, req.user.tenantId)))
+      .where(and(eq(schema.products.id, product.id), eq(schema.products.tenantId, req.user.tenantId)))
       .run();
     res.json({ success: true, archived: true });
   } catch (err) {
@@ -3012,8 +3059,7 @@ app.post('/api/products/:id/stock', async (req, res) => {
   try {
     if (!ensurePermission(req, res, 'inventory.adjust')) return;
     const { quantity, type, note } = req.body; // type: 'decrease' | 'increase'
-    const product = await db.select().from(schema.products)
-      .where(and(eq(schema.products.id, req.params.id), eq(schema.products.tenantId, req.user.tenantId))).get();
+    const product = await productForReference(req.user.tenantId, req.params.id);
     if (!product) return res.status(404).json({ error: 'Product not found' });
 
     const qty = Number(quantity) || 0;
@@ -3028,12 +3074,12 @@ app.post('/api/products/:id/stock', async (req, res) => {
     await db.transaction(async (tx) => {
       await tx.update(schema.products)
         .set({ stock: afterStock })
-        .where(and(eq(schema.products.id, req.params.id), eq(schema.products.tenantId, req.user.tenantId)))
+        .where(and(eq(schema.products.id, product.id), eq(schema.products.tenantId, req.user.tenantId)))
         .run();
       await tx.insert(schema.stockMovements).values({
         id: uuid(),
         tenantId: req.user.tenantId,
-        productId: req.params.id,
+        productId: product.id,
         type: type === 'decrease' ? 'out' : 'in',
         quantity: qty,
         beforeStock,
@@ -3045,7 +3091,7 @@ app.post('/api/products/:id/stock', async (req, res) => {
       }).run();
     });
 
-    const updated = await db.select().from(schema.products).where(eq(schema.products.id, req.params.id)).get();
+    const updated = await db.select().from(schema.products).where(and(eq(schema.products.id, product.id), eq(schema.products.tenantId, req.user.tenantId))).get();
     res.json(updated);
   } catch (err) {
     console.error('POST /api/products/:id/stock error:', err);
@@ -3857,7 +3903,7 @@ app.post('/api/purchases', async (req, res) => {
       const isGift = Boolean(item.isGift);
       const price = isGift ? 0 : Number(item.price) || 0;
       if (!item.productId || quantity <= 0 || price < 0) throw new Error('Invalid purchase item');
-      const product = await db.select().from(schema.products).where(and(eq(schema.products.id, item.productId), eq(schema.products.tenantId, req.user.tenantId))).get();
+      const product = await productForReference(req.user.tenantId, item.productId);
       if (!product) throw new Error(`Product not found: ${item.productId}`);
       if (product.productType === 'combo') throw new Error('Không thể nhập trực tiếp sản phẩm combo');
       const unit = await unitForProduct(req.user.tenantId, product, item.unitName || item.unit, item.unitFactor);
@@ -3873,6 +3919,7 @@ app.post('/api/purchases', async (req, res) => {
         : Math.min(lineSubtotal, discountValue);
       return {
         ...item,
+        productId: product.id,
         quantity,
         price,
         isGift,
@@ -6415,8 +6462,7 @@ app.post('/api/stock-check', async (req, res) => {
   try {
     if (!ensurePermission(req, res, 'inventory.adjust')) return;
     const { productId, actualStock, note } = req.body || {};
-    const product = await db.select().from(schema.products)
-      .where(and(eq(schema.products.id, productId), eq(schema.products.tenantId, req.user.tenantId))).get();
+    const product = await productForReference(req.user.tenantId, productId);
     if (!product) return res.status(404).json({ error: 'Product not found' });
     const actual = Number(actualStock);
     if (!Number.isFinite(actual) || actual < 0) return res.status(400).json({ error: 'Invalid actualStock' });
@@ -6426,7 +6472,7 @@ app.post('/api/stock-check', async (req, res) => {
     const movement = {
       id: uuid(),
       tenantId: req.user.tenantId,
-      productId,
+      productId: product.id,
       type: 'adjust' as const,
       quantity: Math.abs(afterStock - beforeStock),
       beforeStock,
@@ -6437,7 +6483,7 @@ app.post('/api/stock-check', async (req, res) => {
       createdBy: req.user.id,
     };
     await db.transaction(async (tx) => {
-      await tx.update(schema.products).set({ stock: afterStock }).where(and(eq(schema.products.id, productId), eq(schema.products.tenantId, req.user.tenantId))).run();
+      await tx.update(schema.products).set({ stock: afterStock }).where(and(eq(schema.products.id, product.id), eq(schema.products.tenantId, req.user.tenantId))).run();
       await tx.insert(schema.stockMovements).values(movement).run();
     });
     if (beforeStock !== afterStock) {

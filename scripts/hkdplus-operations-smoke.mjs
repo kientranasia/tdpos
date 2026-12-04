@@ -16,7 +16,7 @@ const assert = (condition, message) => { if (!condition) throw new Error(message
 const login = await request('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
 assert(login.response.ok && login.body?.token, 'Đăng nhập operations smoke thất bại');
 const auth = { Authorization: `Bearer ${login.body.token}` };
-const created = { priceListId: null, standardId: null, comboId: null, supplierId: null, purchaseId: null, paidPurchaseId: null, invoiceId: null, unitInvoiceId: null, purchaseReturnId: null, paidPurchaseReturnId: null, salesReturnId: null, settlementId: null };
+const created = { priceListId: null, standardId: null, standardSku: null, comboId: null, supplierId: null, purchaseId: null, paidPurchaseId: null, invoiceId: null, unitInvoiceId: null, purchaseReturnId: null, paidPurchaseReturnId: null, salesReturnId: null, settlementId: null, stockCheckNote: null };
 
 const cleanup = () => {
   const db = new Database(dbPath); db.pragma('foreign_keys = OFF');
@@ -25,6 +25,7 @@ const cleanup = () => {
   del('cashbook_entries', 'reference_id', created.settlementId); del('cashbook_entries', 'reference_id', created.paidPurchaseId);
   del('stock_movements', 'reference_id', created.salesReturnId); del('stock_movements', 'reference_id', created.purchaseReturnId); del('stock_movements', 'reference_id', created.invoiceId); del('stock_movements', 'reference_id', created.unitInvoiceId); del('stock_movements', 'reference_id', created.purchaseId);
   del('stock_movements', 'reference_id', created.paidPurchaseReturnId); del('stock_movements', 'reference_id', created.paidPurchaseId);
+  if (created.stockCheckNote) db.prepare('DELETE FROM stock_movements WHERE note = ?').run(created.stockCheckNote);
   del('sales_return_items', 'return_id', created.salesReturnId); del('sales_returns', 'id', created.salesReturnId);
   del('purchase_return_items', 'return_id', created.purchaseReturnId); del('purchase_returns', 'id', created.purchaseReturnId);
   del('purchase_return_items', 'return_id', created.paidPurchaseReturnId); del('purchase_returns', 'id', created.paidPurchaseReturnId);
@@ -46,7 +47,7 @@ try {
   const walletAccount = accounts.body.find((account) => account.type === 'wallet');
 
   const standard = await request('/api/products', { method: 'POST', headers: auth, body: JSON.stringify({ sku: `OPS-${Date.now()}`, name: 'Bút operations smoke', category: 'Kiểm thử', unit: 'Cây', purchasePrice: 50, sellingPrice: 60, taxRate: 0, stock: 0, trackStock: true, lowStockThreshold: 1, status: 'active', productType: 'standard' }) });
-  assert(standard.response.status === 201, `Tạo sản phẩm thường thất bại: ${JSON.stringify(standard.body)}`); created.standardId = standard.body.id;
+  assert(standard.response.status === 201, `Tạo sản phẩm thường thất bại: ${JSON.stringify(standard.body)}`); created.standardId = standard.body.id; created.standardSku = standard.body.sku;
   const combo = await request('/api/products', { method: 'POST', headers: auth, body: JSON.stringify({ sku: `OPS-COMBO-${Date.now()}`, name: 'Combo operations smoke', category: 'Kiểm thử', unit: 'Bộ', purchasePrice: 0, sellingPrice: 0, taxRate: 0, stock: 0, trackStock: true, lowStockThreshold: 1, status: 'active', productType: 'combo' }) });
   assert(combo.response.status === 201, `Tạo combo thất bại: ${JSON.stringify(combo.body)}`); created.comboId = combo.body.id;
 
@@ -61,7 +62,10 @@ try {
 
   const supplier = await request('/api/suppliers', { method: 'POST', headers: auth, body: JSON.stringify({ code: `OPS-NCC-${Date.now()}`, name: 'NCC operations smoke', phone: '0900000000' }) });
   assert(supplier.response.status === 201, 'Tạo NCC operations smoke thất bại'); created.supplierId = supplier.body.id;
-  const purchase = await request('/api/purchases', { method: 'POST', headers: auth, body: JSON.stringify({ supplierId: created.supplierId, paymentMethod: 'payable', items: [{ productId: created.standardId, quantity: 2, unitName: 'Hộp', unitFactor: 20, price: 1000 }] }) });
+  created.stockCheckNote = `operations smoke stock check ${Date.now()}`;
+  const stockCheck = await request('/api/stock-check', { method: 'POST', headers: auth, body: JSON.stringify({ productId: created.standardSku, actualStock: 0, note: created.stockCheckNote }) });
+  assert(stockCheck.response.ok, `Kiểm kê theo SKU thất bại: ${JSON.stringify(stockCheck.body)}`);
+  const purchase = await request('/api/purchases', { method: 'POST', headers: auth, body: JSON.stringify({ supplierId: created.supplierId, paymentMethod: 'payable', items: [{ productId: created.standardSku, quantity: 2, unitName: 'Hộp', unitFactor: 20, price: 1000 }] }) });
   assert(purchase.response.status === 201, `Nhập 2 hộp thất bại: ${JSON.stringify(purchase.body)}`); created.purchaseId = purchase.body.id;
   const afterPurchase = await request(`/api/products/${created.standardId}`, { headers: auth });
   assert(Number(afterPurchase.body.stock) === 40, `Tồn sau nhập 2 hộp phải là 40, nhận ${afterPurchase.body.stock}`);
