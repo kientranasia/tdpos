@@ -34,11 +34,16 @@ import {
   DEFAULT_TRIAL_DAYS,
 } from './runtimeConfig';
 import { bootstrapAdminAccount } from './bootstrapAdmin';
+import { clearSessionCookie, readCookie, setSessionCookie, USER_SESSION_COOKIE } from './sessionCookie';
 
 const app = express();
 const PORT = API_PORT;
 
 app.disable('x-powered-by');
+// Online traffic normally arrives through Caddy/Cloudflare. Trust only the
+// single reverse-proxy hop so IP-based throttles do not collapse to the proxy
+// address, while offline installs continue to use the direct client address.
+app.set('trust proxy', OFFLINE_MODE ? 0 : 1);
 
 const normalizeSearchText = (value: unknown) => String(value ?? '')
   .normalize('NFD')
@@ -154,7 +159,7 @@ app.use(cors({
     if (!origin || allowedCorsOrigins.includes(origin) || developmentOrigins.includes(origin) || origin === configuredPublicOrigin) return callback(null, true);
     return callback(new Error('Origin không được phép'));
   },
-  credentials: false,
+  credentials: true,
 }));
 app.use(express.json({ limit: '20mb' }));
 app.use(morgan('dev'));
@@ -181,6 +186,36 @@ const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_BLOCK_MS = 15 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 8;
 const loginAttemptKey = (req: Request, email: string) => `${req.ip || 'unknown'}:${email}`;
+type RegistrationAttempt = { count: number; windowStartedAt: number };
+const registrationAttempts = new Map<string, RegistrationAttempt>();
+const REGISTRATION_WINDOW_MS = 60 * 60 * 1000;
+const REGISTRATION_IP_LIMIT = 12;
+const REGISTRATION_EMAIL_LIMIT = 4;
+const registrationAttemptKeys = (req: Request, email: string) => [`ip:${req.ip || 'unknown'}`, `email:${email}`];
+const registrationLimitFor = (key: string) => key.startsWith('email:') ? REGISTRATION_EMAIL_LIMIT : REGISTRATION_IP_LIMIT;
+const isRegistrationBlocked = (keys: string[]) => {
+  const now = Date.now();
+  return keys.some((key) => {
+    const entry = registrationAttempts.get(key);
+    if (!entry) return false;
+    if (entry.windowStartedAt + REGISTRATION_WINDOW_MS <= now) {
+      registrationAttempts.delete(key);
+      return false;
+    }
+    return entry.count >= registrationLimitFor(key);
+  });
+};
+const recordRegistrationAttempt = (keys: string[]) => {
+  const now = Date.now();
+  for (const key of keys) {
+    const existing = registrationAttempts.get(key);
+    const entry = !existing || existing.windowStartedAt + REGISTRATION_WINDOW_MS <= now
+      ? { count: 1, windowStartedAt: now }
+      : { ...existing, count: existing.count + 1 };
+    registrationAttempts.set(key, entry);
+  }
+};
+const clearRegistrationAttempts = (keys: string[]) => keys.forEach((key) => registrationAttempts.delete(key));
 const isLoginBlocked = (key: string) => {
   const now = Date.now();
   const entry = loginAttempts.get(key);
@@ -327,11 +362,12 @@ const verifySqliteFile = (filePath: string) => {
 // Auth Middleware
 const authenticateUser = async (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  const token = authHeader?.startsWith('Bearer ')
+    ? authHeader.slice('Bearer '.length)
+    : readCookie(req, USER_SESSION_COOKIE);
+  if (!token) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
-
-  const token = authHeader.split(' ')[1];
   try {
     const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as any;
     if (!decoded?.id || !decoded?.tenantId || !decoded?.sessionVersion) {
@@ -636,6 +672,7 @@ app.post('/api/auth/login', async (req, res) => {
     );
 
     const { password: _, ...userData } = user;
+    setSessionCookie(res, USER_SESSION_COOKIE, token, 12 * 60 * 60);
     res.json({
       user: userData,
       tenant: withTenantAccess(tenant),
@@ -659,6 +696,11 @@ app.post('/api/auth/register', async (req, res) => {
     }
     const { name, password, storeName } = req.body || {};
     const email = safeEmail(req.body?.email);
+    const registrationKeys = registrationAttemptKeys(req, email || 'missing-email');
+    if (isRegistrationBlocked(registrationKeys)) {
+      return res.status(429).json({ error: 'Đăng ký tạm thời bị giới hạn. Vui lòng thử lại sau.' });
+    }
+    recordRegistrationAttempt(registrationKeys);
     if (!email || !name || !storeName || !password) {
       return res.status(400).json({ error: 'name, email, password, and storeName required' });
     }
@@ -743,6 +785,8 @@ app.post('/api/auth/register', async (req, res) => {
     );
 
     const { password: _, ...userData } = userValues;
+    clearRegistrationAttempts(registrationKeys);
+    setSessionCookie(res, USER_SESSION_COOKIE, token, 12 * 60 * 60);
     res.status(201).json({
       user: userData,
       tenant: withTenantAccess(tenant),
@@ -755,6 +799,11 @@ app.post('/api/auth/register', async (req, res) => {
     console.error('POST /api/auth/register error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  clearSessionCookie(res, USER_SESSION_COOKIE);
+  res.json({ ok: true });
 });
 
 app.get('/api/auth/me', authenticateUser, async (req, res) => {

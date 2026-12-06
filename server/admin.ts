@@ -6,6 +6,7 @@ import { v4 as uuid } from 'uuid';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { DATABASE_MODE, JWT_SECRET, MIN_PASSWORD_LENGTH, PER_TENANT_DATABASES, DEFAULT_PACKAGE_PRICE_MONTHLY, DEFAULT_TRIAL_DAYS } from './runtimeConfig';
+import { ADMIN_SESSION_COOKIE, clearSessionCookie, readCookie, setSessionCookie } from './sessionCookie';
 
 const router = express.Router();
 const MONTHLY_SUBSCRIPTION_PRICE = DEFAULT_PACKAGE_PRICE_MONTHLY;
@@ -85,11 +86,12 @@ const tenantOperationalStats = async (tenantId: string) => {
 // Admin Auth Middleware
 const authenticateAdmin = async (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  const token = authHeader?.startsWith('Bearer ')
+    ? authHeader.slice('Bearer '.length)
+    : readCookie(req, ADMIN_SESSION_COOKIE);
+  if (!token) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
-
-  const token = authHeader.split(' ')[1];
   try {
     const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as any;
     if (decoded.type !== 'admin' || !decoded.id || !decoded.sessionVersion) {
@@ -151,11 +153,17 @@ router.post('/login', async (req, res) => {
 
     // Return admin info (no password)
     const { password: _, ...adminData } = admin;
+    setSessionCookie(res, ADMIN_SESSION_COOKIE, token, 4 * 60 * 60);
     res.json({ admin: adminData, token });
   } catch (err) {
     console.error('POST /api/admin/login error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
+});
+
+router.post('/logout', (_req, res) => {
+  clearSessionCookie(res, ADMIN_SESSION_COOKIE);
+  res.json({ ok: true });
 });
 
 // Get current admin info

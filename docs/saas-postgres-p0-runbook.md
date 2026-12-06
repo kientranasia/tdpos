@@ -18,12 +18,12 @@ From the repository root:
 npm run backup:postgres
 ```
 
-The command creates a PostgreSQL custom-format dump and a SHA-256 checksum under `backups/postgres/`. Keep that directory outside the application container, copy it to encrypted storage, and retain at least daily and weekly copies. The dump contains tenant data and must be treated as sensitive.
+The command creates an encrypted PostgreSQL custom-format dump and a SHA-256 checksum under `backups/postgres/`. Before running it, create a private key file outside the repository and set `BACKUP_ENCRYPTION_KEY_FILE` to its path. Keep the key separate from the dump, keep the backup directory outside the application container, and retain at least daily and weekly copies.
 
 For the online server, set `COMPOSE_ENV_FILE` and `COMPOSE_FILE` if the production files use different names:
 
 ```sh
-COMPOSE_ENV_FILE=.env.saas-postgres COMPOSE_FILE=docker-compose.yml npm run backup:postgres
+BACKUP_ENCRYPTION_KEY_FILE=./secrets/tdpos-backup.key COMPOSE_ENV_FILE=.env.saas-postgres COMPOSE_FILE=docker-compose.yml npm run backup:postgres
 ```
 
 ## Restore
@@ -31,7 +31,7 @@ COMPOSE_ENV_FILE=.env.saas-postgres COMPOSE_FILE=docker-compose.yml npm run back
 Restore only during a maintenance window. Take a fresh backup first, verify the checksum, stop application traffic if possible, then run:
 
 ```sh
-CONFIRM_RESTORE=YES BACKUP_FILE=./backups/postgres/tdpos-postgres-YYYYMMDDTHHMMSSZ.dump npm run restore:postgres
+CONFIRM_RESTORE=YES BACKUP_ENCRYPTION_KEY_FILE=./secrets/tdpos-backup.key BACKUP_FILE=./backups/postgres/tdpos-postgres-YYYYMMDDTHHMMSSZ.dump.enc npm run restore:postgres
 ```
 
 After restore, restart the API, check `/api/ready`, log in with a test tenant, and run the tenant-isolation smoke test before reopening traffic.

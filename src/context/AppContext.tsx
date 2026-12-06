@@ -61,18 +61,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async function loadData() {
       setLoading(true);
       try {
-        if (!authApi.getToken()) {
-          setActiveTenant(null);
-          setCurrentUser(null);
-          setProducts([]);
-          setProductSummary({ total: 0, totalStock: 0, stockValue: 0, lowStock: 0 });
-          setCategories([]);
-          setCustomers([]);
-          setInvoices([]);
-          setPermissions(null);
-          return;
-        }
-
         let session;
         try {
           session = await authApi.me();
@@ -130,7 +118,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!authApi.getToken() || !activeTenant?.id) {
+    if (!activeTenant?.id) {
       lastLoadedTenantIdRef.current = null;
       setProducts([]);
       setProductSummary({ total: 0, totalStock: 0, stockValue: 0, lowStock: 0 });
@@ -227,7 +215,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // changing the same tenant. Page-level screens can use dataRevision to
   // reload their own detail lists without forcing a full browser refresh.
   const refreshSharedData = useCallback(async () => {
-    if (!activeTenant?.id || activeTenant.accessBlocked || !authApi.getToken()) return;
+    if (!activeTenant?.id || activeTenant.accessBlocked) return;
     const [productResult, summaryResult, customerResult, invoiceResult, categoryResult] = await Promise.allSettled([
       productsApi.listPage(activeTenant.id, { limit: 100, offset: 0 }),
       productsApi.summary(activeTenant.id),
@@ -278,7 +266,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Re-check the tenant entitlement while the browser tab remains open. This
   // makes a trial expiry take effect without requiring a manual page reload.
   useEffect(() => {
-    if (!activeTenant?.id || activeTenant.accessBlocked || !currentUser?.id || !authApi.getToken()) return;
+    if (!activeTenant?.id || activeTenant.accessBlocked || !currentUser?.id) return;
     let disposed = false;
     let inFlight = false;
     const syncEntitlement = async () => {

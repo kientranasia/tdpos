@@ -14,6 +14,8 @@ const API_ROOT = NORMALIZED_API_BASE.endsWith('/api')
   : `${NORMALIZED_API_BASE}/api`;
 const USER_TOKEN_KEY = 'hkdplus_token';
 const ADMIN_TOKEN_KEY = 'tdpos_admin_token';
+let volatileUserToken: string | null = null;
+let volatileAdminToken: string | null = null;
 
 interface RequestOptions {
   method?: string;
@@ -35,7 +37,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     if (qs) url += `?${qs}`;
   }
 
-  const token = localStorage.getItem(admin ? ADMIN_TOKEN_KEY : USER_TOKEN_KEY);
+  const token = admin ? volatileAdminToken : volatileUserToken;
   const headers: Record<string, string> = {};
   if (body) headers['Content-Type'] = 'application/json';
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -45,6 +47,7 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined,
+    credentials: 'include',
     cache: method === 'GET' ? 'no-store' : undefined,
   });
 
@@ -350,9 +353,9 @@ export const authApi = {
   register: (name: string, email: string, password: string, storeName: string, setupToken?: string) =>
     request<any>('/auth/register', { method: 'POST', body: { name, email, password, storeName }, setupToken }),
   me: () => request<any>('/auth/me'),
-  saveSession: (token: string) => localStorage.setItem(USER_TOKEN_KEY, token),
-  clearSession: () => localStorage.removeItem(USER_TOKEN_KEY),
-  getToken: () => localStorage.getItem(USER_TOKEN_KEY),
+  saveSession: (token: string) => { volatileUserToken = token || null; localStorage.removeItem(USER_TOKEN_KEY); },
+  clearSession: () => { volatileUserToken = null; localStorage.removeItem(USER_TOKEN_KEY); void request('/auth/logout', { method: 'POST', body: {} }).catch(() => undefined); },
+  getToken: () => volatileUserToken,
 };
 
 // ─── Admin API ─────────────────────────────────────────────
@@ -361,9 +364,9 @@ export const adminApi = {
     request<any>('/admin/login', { method: 'POST', body: { email, password }, admin: true }),
   me: () => request<any>('/admin/me', { admin: true }),
   stats: () => request<any>('/admin/stats', { admin: true }),
-  saveSession: (token: string) => localStorage.setItem(ADMIN_TOKEN_KEY, token),
-  clearSession: () => localStorage.removeItem(ADMIN_TOKEN_KEY),
-  getToken: () => localStorage.getItem(ADMIN_TOKEN_KEY),
+  saveSession: (token: string) => { volatileAdminToken = token || null; localStorage.removeItem(ADMIN_TOKEN_KEY); },
+  clearSession: () => { volatileAdminToken = null; localStorage.removeItem(ADMIN_TOKEN_KEY); void request('/admin/logout', { method: 'POST', body: {}, admin: true }).catch(() => undefined); },
+  getToken: () => volatileAdminToken,
   tenants: {
     list: (filters?: { search?: string; status?: string }) =>
       request<any[]>('/admin/tenants', { params: filters as any, admin: true }),
