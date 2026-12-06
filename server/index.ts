@@ -174,6 +174,7 @@ class BusinessError extends Error {
 }
 const isValidPassword = (value: unknown) => typeof value === 'string' && value.length >= MIN_PASSWORD_LENGTH;
 const safeEmail = (value: unknown) => String(value || '').trim().toLowerCase();
+const isValidEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(value);
 type LoginAttempt = { failures: number; firstFailureAt: number; blockedUntil: number };
 const loginAttempts = new Map<string, LoginAttempt>();
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -661,6 +662,7 @@ app.post('/api/auth/register', async (req, res) => {
     if (!email || !name || !storeName || !password) {
       return res.status(400).json({ error: 'name, email, password, and storeName required' });
     }
+    if (!isValidEmail(email)) return res.status(400).json({ error: 'Email không hợp lệ.' });
     if (!isValidPassword(password)) return res.status(400).json({ error: publicPasswordError });
 
     // Check if user exists

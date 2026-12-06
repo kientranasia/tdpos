@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
-import { authApi, permissionsApi } from '../lib/api';
+import { authApi, permissionsApi, setupApi } from '../lib/api';
 import BrandMark from '../components/BrandMark';
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export default function Login({ isRegister = false }: { isRegister?: boolean }) {
   const { setActiveTenant, setCurrentUser, setPermissions } = useApp();
@@ -14,17 +16,37 @@ export default function Login({ isRegister = false }: { isRegister?: boolean }) 
   const [fullName, setFullName] = useState('');
   const [storeName, setStoreName] = useState('');
   const [setupToken, setSetupToken] = useState('');
+  const [offlineMode, setOfflineMode] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isRegister) return undefined;
+    let mounted = true;
+    setupApi.status()
+      .then((status) => {
+        if (mounted) setOfflineMode(Boolean(status.offlineMode));
+      })
+      .catch(() => {
+        // Online is the safe default when the public setup endpoint is unavailable.
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [isRegister]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (isRegister && !EMAIL_PATTERN.test(email.trim())) {
+      setError('Vui lòng nhập một địa chỉ email hợp lệ.');
+      return;
+    }
     setSubmitting(true);
 
     try {
       const session = isRegister
-        ? await authApi.register(fullName, email, password, storeName, setupToken.trim() || undefined)
+        ? await authApi.register(fullName, email, password, storeName, offlineMode ? setupToken.trim() || undefined : undefined)
         : await authApi.login(email, password);
 
       authApi.saveSession(session.token);
@@ -41,7 +63,7 @@ export default function Login({ isRegister = false }: { isRegister?: boolean }) 
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 relative overflow-hidden">
+    <div className="flex min-h-screen flex-col items-center justify-start bg-slate-50 px-4 py-10 sm:py-14 relative overflow-x-hidden overflow-y-auto">
       {/* Decorative background elements */}
       <div className="absolute top-0 left-0 w-full h-full overflow-hidden -z-10 pointer-events-none">
         <div className="absolute top-[-10%] left-[-10%] w-[40%] h-[40%] rounded-full bg-sky-100/30 blur-[120px]"></div>
@@ -95,9 +117,12 @@ export default function Login({ isRegister = false }: { isRegister?: boolean }) 
             
             <div className="space-y-2">
               <label className="text-xs font-bold text-slate-400 uppercase tracking-widest ml-1">Email đăng nhập</label>
-              <Input 
+              <Input
                 required
                 type="email" 
+                inputMode="email"
+                autoComplete="email"
+                pattern={EMAIL_PATTERN.source}
                 className="h-14 px-5 rounded-lg border-none bg-slate-50 shadow-inner font-semibold"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
@@ -115,7 +140,7 @@ export default function Login({ isRegister = false }: { isRegister?: boolean }) 
                 placeholder={isRegister ? 'Tạo mật khẩu (tối thiểu 10 ký tự)' : 'Nhập mật khẩu tài khoản'}
               />
             </div>
-            {isRegister && (
+            {isRegister && offlineMode && (
               <div className="space-y-2">
                 <label className="text-xs font-bold uppercase tracking-widest text-slate-400">Mã cài đặt (nếu có)</label>
                 <Input type="password" value={setupToken} onChange={(e) => setSetupToken(e.target.value)} placeholder="Chỉ cần khi đăng ký từ thiết bị trong LAN" />

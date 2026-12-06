@@ -64,6 +64,10 @@ export const tenantsApi = {
   completeSetup: (id: string) => request<any>(`/tenants/${id}/complete-setup`, { method: 'POST' }),
 };
 
+export const setupApi = {
+  status: () => request<{ offlineMode: boolean; setupRequired: boolean; setupTokenRequired: boolean }>('/setup/status'),
+};
+
 // ─── Users ─────────────────────────────────────────────────
 export const usersApi = {
   list: (tenantId?: string) => request<any[]>('/users', { params: { tenantId: tenantId || '' } }),

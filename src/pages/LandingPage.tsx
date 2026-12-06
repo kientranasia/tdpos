@@ -49,6 +49,16 @@ export default function LandingPage() {
             <BrandMark />
           </button>
           <div className="flex items-center gap-2">
+            {!currentUser && (
+              <button
+                type="button"
+                onClick={() => navigate('/register')}
+                disabled={loading}
+                className="inline-flex h-10 items-center justify-center rounded-md border border-sky-200 bg-white/80 px-4 text-sm font-semibold text-sky-700 shadow-sm transition hover:border-sky-300 hover:bg-white hover:shadow-md disabled:cursor-wait disabled:opacity-70"
+              >
+                Đăng ký
+              </button>
+            )}
             <button
               type="button"
               onClick={() => navigate(currentUser ? '/app/dashboard' : '/login')}
