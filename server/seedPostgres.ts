@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import { and, eq, notInArray } from 'drizzle-orm';
 import { db, postgresPool } from './dbPostgres';
 import * as schema from './schema';
-import { ENABLE_PLATFORM_ADMIN, MIN_PASSWORD_LENGTH, OFFLINE_MODE } from './runtimeConfig';
+import { ENABLE_PLATFORM_ADMIN, MIN_PASSWORD_LENGTH, OFFLINE_MODE, DEFAULT_PACKAGE_PRICE_MONTHLY } from './runtimeConfig';
 
 const permissionDefinitions = [
   ['dashboard.view', 'dashboard', 'view', 'Xem tổng quan'],
@@ -84,11 +84,18 @@ export const seedPostgres = async () => {
     code: 'starter_1',
     name: 'Starter 1',
     maxUsers: 1,
-    priceMonthly: 150000,
+    priceMonthly: DEFAULT_PACKAGE_PRICE_MONTHLY,
     isDefault: true,
     status: 'active',
     createdAt: new Date().toISOString(),
   }).onConflictDoNothing();
+  // Move the original starter default to the new 1-user reference price only
+  // when it still has the old seed value. Admin-edited prices remain intact.
+  await db.update(schema.packages).set({ priceMonthly: DEFAULT_PACKAGE_PRICE_MONTHLY }).where(and(
+    eq(schema.packages.code, 'starter_1'),
+    eq(schema.packages.isDefault, true),
+    eq(schema.packages.priceMonthly, 150000),
+  )).run();
 
   if (ENABLE_PLATFORM_ADMIN) {
     const email = String(process.env.ADMIN_BOOTSTRAP_EMAIL || '').trim().toLowerCase();

@@ -26,6 +26,8 @@ export interface Tenant {
   maxUsers?: number;
   packagePriceMonthly?: number;
   accessBlocked?: boolean;
+  accessBlockReason?: 'suspended' | 'trial_expired' | 'subscription_expired' | 'tenant_not_found';
+  trialDaysRemaining?: number;
   createdAt: string;
   settings?: TenantSettings;
 }

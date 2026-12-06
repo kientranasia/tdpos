@@ -24,6 +24,12 @@ export const DATABASE_MODE = !OFFLINE_MODE && DATABASE_PROVIDER === 'sqlite'
   : 'shared';
 export const PER_TENANT_DATABASES = DATABASE_MODE === 'per_tenant';
 export const API_PORT = Number(process.env.API_PORT || 3101);
+const configuredDefaultPackagePrice = Number(process.env.HKDPLUS_DEFAULT_PRICE_MONTHLY || 100000);
+if (!Number.isFinite(configuredDefaultPackagePrice) || configuredDefaultPackagePrice < 0) {
+  throw new Error('HKDPLUS_DEFAULT_PRICE_MONTHLY phải là số không âm.');
+}
+export const DEFAULT_PACKAGE_PRICE_MONTHLY = configuredDefaultPackagePrice;
+export const DEFAULT_TRIAL_DAYS = 15;
 export const DATA_DIR = path.resolve(process.env.HKDPLUS_DATA_DIR || path.join(process.cwd(), 'data'));
 const configuredSetupToken = process.env.HKDPLUS_SETUP_TOKEN?.trim() || '';
 export const MIN_PASSWORD_LENGTH = 10;

@@ -1,6 +1,6 @@
 import { sqlite } from './db';
 import bcrypt from 'bcryptjs';
-import { ENABLE_PLATFORM_ADMIN, MIN_PASSWORD_LENGTH, OFFLINE_MODE } from './runtimeConfig';
+import { ENABLE_PLATFORM_ADMIN, MIN_PASSWORD_LENGTH, OFFLINE_MODE, DEFAULT_PACKAGE_PRICE_MONTHLY } from './runtimeConfig';
 
 console.log('🔧 Initializing database...');
 
@@ -26,11 +26,11 @@ sqlite.exec(`
     trial_end_at TEXT,
     subscription_status TEXT NOT NULL DEFAULT 'trial',
     subscription_plan TEXT NOT NULL DEFAULT 'yearly',
-    subscription_price_monthly REAL NOT NULL DEFAULT 150000,
+    subscription_price_monthly REAL NOT NULL DEFAULT 100000,
     package_code TEXT NOT NULL DEFAULT 'starter_1',
     package_name TEXT NOT NULL DEFAULT 'Starter 1',
     max_users INTEGER NOT NULL DEFAULT 1,
-    package_price_monthly REAL NOT NULL DEFAULT 150000,
+    package_price_monthly REAL NOT NULL DEFAULT 100000,
     subscription_start_at TEXT,
     subscription_end_at TEXT,
     settings TEXT,
@@ -238,7 +238,7 @@ sqlite.exec(`
     id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL REFERENCES tenants(id),
     plan TEXT NOT NULL DEFAULT 'yearly',
-    price_monthly REAL NOT NULL DEFAULT 150000,
+    price_monthly REAL NOT NULL DEFAULT 100000,
     status TEXT NOT NULL DEFAULT 'pending_review',
     note TEXT,
     start_at TEXT,
@@ -268,7 +268,7 @@ if (!existingStarterPackage) {
   sqlite.prepare(`
     INSERT INTO packages (id, code, name, max_users, price_monthly, is_default, status, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run('pkg-starter-1', 'starter_1', 'Starter 1', defaultMaxUsers, 150000, 1, 'active', now);
+  `).run('pkg-starter-1', 'starter_1', 'Starter 1', defaultMaxUsers, DEFAULT_PACKAGE_PRICE_MONTHLY, 1, 'active', now);
 } else if (OFFLINE_MODE) {
   sqlite.prepare("UPDATE packages SET max_users = ? WHERE code = 'starter_1' AND max_users < ?").run(defaultMaxUsers, defaultMaxUsers);
 }
@@ -348,11 +348,11 @@ if (!existingTenant) {
     null,
     'active',
     'yearly',
-    150000,
+    DEFAULT_PACKAGE_PRICE_MONTHLY,
     'starter_1',
     'HKDPlus Local',
     defaultMaxUsers,
-    150000,
+    DEFAULT_PACKAGE_PRICE_MONTHLY,
     tenantSettings,
     now,
   );
@@ -360,7 +360,7 @@ if (!existingTenant) {
   sqlite.prepare(`
     INSERT INTO subscriptions (id, tenant_id, plan, price_monthly, status, note, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run('sub-tenant-demo', 'tenant-demo', 'yearly', 150000, 'pending_review', 'Waiting for admin review', now);
+  `).run('sub-tenant-demo', 'tenant-demo', 'yearly', DEFAULT_PACKAGE_PRICE_MONTHLY, 'pending_review', 'Waiting for admin review', now);
 
   sqlite.prepare(`
     INSERT INTO users (id, name, email, password, phone, role, tenant_id, status)

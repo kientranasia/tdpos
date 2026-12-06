@@ -30,6 +30,8 @@ import {
   INSTANCE_ID,
   PER_TENANT_DATABASES,
   DATABASE_PROVIDER,
+  DEFAULT_PACKAGE_PRICE_MONTHLY,
+  DEFAULT_TRIAL_DAYS,
 } from './runtimeConfig';
 import { bootstrapAdminAccount } from './bootstrapAdmin';
 
@@ -99,11 +101,39 @@ const nextSequenceNumber = async (tenantId: string, documentType: string, prefix
 
 const nextSupplierCode = async (tenantId: string) => `NCC${String(await nextSequenceNumber(tenantId, 'supplier', 'NCC', /^NCC(\d+)$/i)).padStart(3, '0')}`;
 
+const tenantEntitlement = (tenant: any) => {
+  if (!tenant) return { accessBlocked: true, accessBlockReason: 'tenant_not_found', trialDaysRemaining: 0 };
+  if (tenant.status === 'suspended') {
+    return { accessBlocked: true, accessBlockReason: 'suspended', trialDaysRemaining: 0 };
+  }
+
+  const now = Date.now();
+  const trialEndAt = tenant.trialEndAt ? Date.parse(String(tenant.trialEndAt)) : NaN;
+  const subscriptionEndAt = tenant.subscriptionEndAt ? Date.parse(String(tenant.subscriptionEndAt)) : NaN;
+  const isTrial = tenant.subscriptionStatus === 'trial' || tenant.status === 'trial';
+  const trialExpired = isTrial && Number.isFinite(trialEndAt) && trialEndAt <= now;
+  const subscriptionExpired = tenant.subscriptionStatus === 'expired'
+    || tenant.subscriptionStatus === 'cancelled'
+    || (tenant.subscriptionStatus === 'active' && Number.isFinite(subscriptionEndAt) && subscriptionEndAt <= now);
+  const accessBlocked = trialExpired || subscriptionExpired;
+  const remainingEndAt = isTrial && Number.isFinite(trialEndAt) ? trialEndAt : subscriptionEndAt;
+  const trialDaysRemaining = !accessBlocked && isTrial && Number.isFinite(remainingEndAt)
+    ? Math.max(0, Math.ceil((remainingEndAt - now) / (24 * 60 * 60 * 1000)))
+    : 0;
+
+  return {
+    accessBlocked,
+    accessBlockReason: trialExpired ? 'trial_expired' : subscriptionExpired ? 'subscription_expired' : undefined,
+    trialDaysRemaining,
+  };
+};
+
 const withTenantAccess = (tenant: any) => {
   if (!tenant) return null;
+  const entitlement = tenantEntitlement(tenant);
   return {
     ...tenant,
-    accessBlocked: tenant.status === 'suspended',
+    ...entitlement,
     settings: tenant.settings ? JSON.parse(tenant.settings) : undefined,
   };
 };
@@ -334,7 +364,18 @@ const authenticateUser = async (req: Request, res: Response, next: NextFunction)
     const permissionMap = new Map<string, boolean>();
     for (const grant of [...rolePermissionRows, ...roleProfilePermissionRows]) permissionMap.set(String(grant.permissionCode), Boolean(grant.allowed));
     for (const grant of directPermissionRows) permissionMap.set(String(grant.permissionCode), Boolean(grant.allowed));
-    req.user = { ...decoded, id: user.id, email: user.email, tenantId: user.tenantId, role: user.role, sessionVersion: user.sessionVersion, permissionMap };
+    const entitlement = tenantEntitlement(tenant);
+    req.user = {
+      ...decoded,
+      id: user.id,
+      email: user.email,
+      tenantId: user.tenantId,
+      role: user.role,
+      sessionVersion: user.sessionVersion,
+      permissionMap,
+      tenantAccessBlocked: entitlement.accessBlocked,
+      tenantAccessBlockReason: entitlement.accessBlockReason,
+    };
     // The JWT is validated against the control database first. All following
     // tenant routes run inside this request-scoped database context.
     try {
@@ -607,11 +648,13 @@ app.post('/api/auth/login', async (req, res) => {
 
 app.post('/api/auth/register', async (req, res) => {
   try {
-    if (!OFFLINE_MODE || await hasAnyUser()) {
-      return res.status(403).json({ error: 'Đăng ký công khai đã bị khóa. Owner cần tạo nhân viên trong Cài đặt.' });
-    }
-    if (!isAllowedSetupRequest(req.ip, req.headers['x-hkd-setup-token'] as string | undefined)) {
-      return res.status(403).json({ error: 'Khởi tạo owner chỉ được thực hiện trên máy chủ hoặc bằng setup token.' });
+    if (OFFLINE_MODE) {
+      if (await hasAnyUser()) {
+        return res.status(403).json({ error: 'Đăng ký công khai đã bị khóa. Owner cần tạo nhân viên trong Cài đặt.' });
+      }
+      if (!isAllowedSetupRequest(req.ip, req.headers['x-hkd-setup-token'] as string | undefined)) {
+        return res.status(403).json({ error: 'Khởi tạo owner chỉ được thực hiện trên máy chủ hoặc bằng setup token.' });
+      }
     }
     const { name, password, storeName } = req.body || {};
     const email = safeEmail(req.body?.email);
@@ -627,6 +670,25 @@ app.post('/api/auth/register', async (req, res) => {
     const tenantId = uuid();
     const userId = uuid();
     const now = new Date().toISOString();
+    const onlineRegistration = !OFFLINE_MODE;
+    const trialEndAt = onlineRegistration
+      ? new Date(Date.now() + DEFAULT_TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString()
+      : null;
+    const defaultPackage = onlineRegistration
+      ? await db.select().from(schema.packages)
+        .where(and(eq(schema.packages.isDefault, true), eq(schema.packages.status, 'active')))
+        .get()
+        || await db.select().from(schema.packages)
+          .where(eq(schema.packages.status, 'active'))
+          .orderBy(desc(schema.packages.createdAt))
+          .get()
+      : null;
+    const packageCode = defaultPackage?.code || 'starter_1';
+    const packageName = defaultPackage?.name || (onlineRegistration ? 'Starter 1' : 'HKDPlus Local');
+    const maxUsers = onlineRegistration ? Number(defaultPackage?.maxUsers || 1) : 25;
+    const packagePriceMonthly = onlineRegistration
+      ? Number(defaultPackage?.priceMonthly ?? DEFAULT_PACKAGE_PRICE_MONTHLY)
+      : DEFAULT_PACKAGE_PRICE_MONTHLY;
 
     // Hash password
     const hashedPassword = await bcrypt.hash(password, 12);
@@ -642,25 +704,26 @@ app.post('/api/auth/register', async (req, res) => {
       sessionVersion: 1,
     };
     await db.transaction(async (tx) => {
-      if (await hasAnyUser()) throw new Error('SETUP_ALREADY_COMPLETED');
+      if (OFFLINE_MODE && await hasAnyUser()) throw new Error('SETUP_ALREADY_COMPLETED');
       await tx.insert(schema.tenants).values({
         id: tenantId,
         name: storeName,
+        email,
         address: '',
         phone: '',
         timezone: 'Asia/Ho_Chi_Minh',
         currency: 'VND',
         invoicePrefix: 'INV',
-        status: 'pending_setup',
-        trialStartAt: null,
-        trialEndAt: null,
-        subscriptionStatus: 'active',
+        status: onlineRegistration ? 'trial' : 'pending_setup',
+        trialStartAt: onlineRegistration ? now : null,
+        trialEndAt,
+        subscriptionStatus: onlineRegistration ? 'trial' : 'active',
         subscriptionPlan: 'yearly',
-        subscriptionPriceMonthly: 150000,
-        packageCode: 'starter_1',
-        packageName: 'HKDPlus Local',
-        maxUsers: 25,
-        packagePriceMonthly: 150000,
+        subscriptionPriceMonthly: packagePriceMonthly,
+        packageCode,
+        packageName,
+        maxUsers,
+        packagePriceMonthly,
         createdAt: now,
       }).run();
       await tx.insert(schema.users).values(userValues).run();
@@ -715,6 +778,23 @@ app.get('/api/setup/status', async (_req, res) => {
 });
 
 app.use('/api', authenticateUser);
+
+// A trial/subscription expiry must be enforced server-side as well as in the
+// client. Keep read-only tenant metadata available so the UI can explain the
+// lock and leave the renewal path usable by a future billing screen.
+app.use('/api', (req, res, next) => {
+  if (!req.user?.tenantAccessBlocked) return next();
+  const path = req.path.replace(/\/$/, '') || '/';
+  const canReadTenantState = req.method === 'GET' && /^\/tenants(?:\/[^/]+)?$/.test(path);
+  const canReadNotifications = req.method === 'GET' && path === '/notifications';
+  const canUpdateTenantProfile = req.method === 'PATCH' && /^\/tenants\/[^/]+$/.test(path);
+  if (canReadTenantState || canReadNotifications || canUpdateTenantProfile) return next();
+  return res.status(402).json({
+    error: 'Thời gian dùng thử hoặc gói dịch vụ đã hết hạn. Tính năng đang tạm khóa.',
+    code: 'SUBSCRIPTION_REQUIRED',
+    accessBlocked: true,
+  });
+});
 
 // ─── Owner notifications ─────────────────────────────────
 app.get('/api/notifications', async (req, res) => {

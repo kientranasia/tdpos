@@ -5,10 +5,10 @@ import { and, eq, sql, desc } from 'drizzle-orm';
 import { v4 as uuid } from 'uuid';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { DATABASE_MODE, JWT_SECRET, MIN_PASSWORD_LENGTH, PER_TENANT_DATABASES } from './runtimeConfig';
+import { DATABASE_MODE, JWT_SECRET, MIN_PASSWORD_LENGTH, PER_TENANT_DATABASES, DEFAULT_PACKAGE_PRICE_MONTHLY, DEFAULT_TRIAL_DAYS } from './runtimeConfig';
 
 const router = express.Router();
-const MONTHLY_SUBSCRIPTION_PRICE = 150000;
+const MONTHLY_SUBSCRIPTION_PRICE = DEFAULT_PACKAGE_PRICE_MONTHLY;
 const normalizeSearchText = (value: unknown) => String(value ?? '')
   .normalize('NFD')
   .replace(/[\u0300-\u036f]/g, '')
@@ -483,6 +483,10 @@ router.post('/tenants', async (req, res) => {
     if (requestedPackageCode && !selectedPackage) {
       return res.status(400).json({ error: 'Gói dịch vụ không tồn tại.' });
     }
+    const selectedPackagePriceMonthly = Number(selectedPackage?.priceMonthly ?? DEFAULT_PACKAGE_PRICE_MONTHLY);
+    const isTrial = tenantData.status === 'trial';
+    const trialStartAt = isTrial ? now : null;
+    const trialEndAt = isTrial ? new Date(Date.now() + DEFAULT_TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString() : null;
 
     const tenant = {
       id: tenantId,
@@ -499,15 +503,15 @@ router.post('/tenants', async (req, res) => {
       currency: tenantData.currency || 'VND',
       invoicePrefix: tenantData.invoicePrefix || 'INV',
       status: tenantData.status || 'active',
-      trialStartAt: null,
-      trialEndAt: null,
-      subscriptionStatus: 'active' as const,
+      trialStartAt,
+      trialEndAt,
+      subscriptionStatus: isTrial ? 'trial' as const : 'active' as const,
       subscriptionPlan: 'yearly' as const,
-      subscriptionPriceMonthly: MONTHLY_SUBSCRIPTION_PRICE,
+      subscriptionPriceMonthly: selectedPackagePriceMonthly,
       packageCode: selectedPackage?.code || 'starter_1',
       packageName: selectedPackage?.name || 'Starter 1',
       maxUsers: selectedPackage?.maxUsers || 1,
-      packagePriceMonthly: selectedPackage?.priceMonthly || 150000,
+      packagePriceMonthly: selectedPackagePriceMonthly,
       settings: tenantData.settings ? JSON.stringify(tenantData.settings) : null,
       createdAt: now,
     };
@@ -525,19 +529,21 @@ router.post('/tenants', async (req, res) => {
     };
     await db.transaction(async (tx) => {
       await tx.insert(schema.tenants).values(tenant).run();
-      await tx.insert(schema.subscriptions).values({
-        id: uuid(),
-        tenantId,
-        plan: 'yearly',
-        priceMonthly: MONTHLY_SUBSCRIPTION_PRICE,
-        status: 'active',
-        note: 'Created directly by platform admin.',
-        startAt: now,
-        endAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
-        reviewedBy: req.user.id,
-        reviewedAt: now,
-        createdAt: now,
-      }).run();
+      if (!isTrial) {
+        await tx.insert(schema.subscriptions).values({
+          id: uuid(),
+          tenantId,
+          plan: 'yearly',
+          priceMonthly: selectedPackagePriceMonthly,
+          status: 'active',
+          note: 'Created directly by platform admin.',
+          startAt: now,
+          endAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+          reviewedBy: req.user.id,
+          reviewedAt: now,
+          createdAt: now,
+        }).run();
+      }
       await tx.insert(schema.users).values(owner).run();
     });
 
@@ -860,6 +866,7 @@ router.post('/subscriptions/:tenantId/review', async (req, res) => {
 
     const now = new Date().toISOString();
     const nextYear = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    const tenantPriceMonthly = Number(tenant.packagePriceMonthly ?? DEFAULT_PACKAGE_PRICE_MONTHLY);
 
     let subscription = await db.select().from(schema.subscriptions)
       .where(eq(schema.subscriptions.tenantId, tenantId)).get();
@@ -868,7 +875,7 @@ router.post('/subscriptions/:tenantId/review', async (req, res) => {
         id: uuid(),
         tenantId,
         plan: 'yearly' as const,
-        priceMonthly: MONTHLY_SUBSCRIPTION_PRICE,
+        priceMonthly: tenantPriceMonthly,
         status: 'pending_review' as const,
         note: null,
         createdAt: now,
@@ -921,12 +928,13 @@ router.post('/subscriptions/:tenantId/renew', async (req, res) => {
     const nextYear = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
     const tenant = await db.select().from(schema.tenants).where(eq(schema.tenants.id, tenantId)).get();
     if (!tenant) return res.status(404).json({ error: 'Tenant not found' });
+    const tenantPriceMonthly = Number(tenant.packagePriceMonthly ?? DEFAULT_PACKAGE_PRICE_MONTHLY);
 
     await db.update(schema.tenants).set({
       status: 'active',
       subscriptionStatus: 'active',
       subscriptionPlan: 'yearly',
-      subscriptionPriceMonthly: MONTHLY_SUBSCRIPTION_PRICE,
+      subscriptionPriceMonthly: tenantPriceMonthly,
       subscriptionStartAt: now,
       subscriptionEndAt: nextYear,
     }).where(eq(schema.tenants.id, tenantId)).run();
@@ -937,7 +945,7 @@ router.post('/subscriptions/:tenantId/renew', async (req, res) => {
         id: uuid(),
         tenantId,
         plan: 'yearly' as const,
-        priceMonthly: MONTHLY_SUBSCRIPTION_PRICE,
+        priceMonthly: tenantPriceMonthly,
         status: 'active' as const,
         startAt: now,
         endAt: nextYear,

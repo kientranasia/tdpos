@@ -275,6 +275,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, [activeTenant?.accessBlocked, activeTenant?.id, currentUser?.id, refreshSharedData]);
 
+  // Re-check the tenant entitlement while the browser tab remains open. This
+  // makes a trial expiry take effect without requiring a manual page reload.
+  useEffect(() => {
+    if (!activeTenant?.id || activeTenant.accessBlocked || !currentUser?.id || !authApi.getToken()) return;
+    let disposed = false;
+    let inFlight = false;
+    const syncEntitlement = async () => {
+      if (disposed || inFlight || document.visibilityState === 'hidden') return;
+      inFlight = true;
+      try {
+        const session = await authApi.me();
+        if (!disposed && session.tenant) setActiveTenant(session.tenant);
+      } catch (error) {
+        console.warn('Không thể đồng bộ trạng thái gói:', error);
+      } finally {
+        inFlight = false;
+      }
+    };
+    const interval = window.setInterval(() => void syncEntitlement(), 15_000);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') void syncEntitlement();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      disposed = true;
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [activeTenant?.accessBlocked, activeTenant?.id, currentUser?.id]);
+
   // ─── Mutations (optimistic UI + API call) ──────────────────
   const updateTenant = useCallback(async (tenantUpdates: Partial<Tenant>) => {
     if (activeTenant) {

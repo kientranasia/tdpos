@@ -56,6 +56,14 @@ export default function Login({ isRegister = false }: { isRegister?: boolean }) 
           <p className="text-slate-500 font-medium">
             {isRegister ? 'Khởi tạo hồ sơ hộ kinh doanh của bạn' : 'Quản lý gọn, an tâm kinh doanh'}
           </p>
+          {isRegister && (
+            <div className="mx-auto mt-5 max-w-md rounded-2xl border border-sky-100 bg-sky-50/80 px-4 py-3 text-left shadow-sm">
+              <p className="text-sm font-bold text-sky-900">Dùng thử miễn phí 15 ngày</p>
+              <p className="mt-1 text-xs leading-5 text-sky-700">
+                Tạo tài khoản là vào thẳng màn hình bán hàng. Sau thời gian dùng thử, tính năng sẽ tạm khóa để chờ kích hoạt gói.
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="bg-white p-10 rounded-lg shadow-2xl shadow-sky-900/5 border border-white">
@@ -146,7 +154,7 @@ export default function Login({ isRegister = false }: { isRegister?: boolean }) 
         <div className="mt-12 text-center">
           <div className="inline-flex items-center gap-2 px-4 py-2 bg-slate-100 rounded-full">
             <div className="w-1.5 h-1.5 rounded-full bg-sky-500 animate-pulse"></div>
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Phần mềm local cho hộ kinh doanh</span>
+            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Nền tảng online cho hộ kinh doanh</span>
           </div>
         </div>
       </div>

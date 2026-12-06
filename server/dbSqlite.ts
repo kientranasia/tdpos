@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/better-sqlite3';
 import * as schema from './schema';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { DATA_DIR } from './runtimeConfig';
+import { DATA_DIR, DEFAULT_PACKAGE_PRICE_MONTHLY } from './runtimeConfig';
 import { TenantDatabaseRegistry } from './tenantDatabase';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -79,13 +79,13 @@ if (sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name
   addColumnIfMissing('tenants', 'trial_end_at', 'trial_end_at TEXT');
   addColumnIfMissing('tenants', 'subscription_status', "subscription_status TEXT NOT NULL DEFAULT 'trial'");
   addColumnIfMissing('tenants', 'subscription_plan', "subscription_plan TEXT NOT NULL DEFAULT 'yearly'");
-  addColumnIfMissing('tenants', 'subscription_price_monthly', 'subscription_price_monthly REAL NOT NULL DEFAULT 150000');
+  addColumnIfMissing('tenants', 'subscription_price_monthly', 'subscription_price_monthly REAL NOT NULL DEFAULT 100000');
   addColumnIfMissing('tenants', 'subscription_start_at', 'subscription_start_at TEXT');
   addColumnIfMissing('tenants', 'subscription_end_at', 'subscription_end_at TEXT');
   addColumnIfMissing('tenants', 'package_code', "package_code TEXT NOT NULL DEFAULT 'starter_1'");
   addColumnIfMissing('tenants', 'package_name', "package_name TEXT NOT NULL DEFAULT 'Starter 1'");
   addColumnIfMissing('tenants', 'max_users', 'max_users INTEGER NOT NULL DEFAULT 1');
-  addColumnIfMissing('tenants', 'package_price_monthly', 'package_price_monthly REAL NOT NULL DEFAULT 150000');
+  addColumnIfMissing('tenants', 'package_price_monthly', 'package_price_monthly REAL NOT NULL DEFAULT 100000');
   addColumnIfMissing('tenants', 'database_engine', "database_engine TEXT NOT NULL DEFAULT 'shared_sqlite'");
   addColumnIfMissing('tenants', 'database_key', "database_key TEXT NOT NULL DEFAULT ''");
   addColumnIfMissing('tenants', 'database_status', "database_status TEXT NOT NULL DEFAULT 'shared'");
@@ -447,7 +447,7 @@ sqlite.exec(`
     id TEXT PRIMARY KEY,
     tenant_id TEXT NOT NULL REFERENCES tenants(id),
     plan TEXT NOT NULL DEFAULT 'yearly',
-    price_monthly REAL NOT NULL DEFAULT 150000,
+    price_monthly REAL NOT NULL DEFAULT 100000,
     status TEXT NOT NULL DEFAULT 'pending_review',
     note TEXT,
     start_at TEXT,
@@ -951,7 +951,10 @@ if (!defaultPackage) {
   sqlite.prepare(`
     INSERT INTO packages (id, code, name, max_users, price_monthly, is_default, status, created_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run('pkg-starter-1', 'starter_1', 'Starter 1', 1, 150000, 1, 'active', now);
+  `).run('pkg-starter-1', 'starter_1', 'Starter 1', 1, DEFAULT_PACKAGE_PRICE_MONTHLY, 1, 'active', now);
+} else if (process.env.OFFLINE_MODE === 'false') {
+  sqlite.prepare("UPDATE packages SET price_monthly = ? WHERE code = 'starter_1' AND is_default = 1 AND price_monthly = 150000")
+    .run(DEFAULT_PACKAGE_PRICE_MONTHLY);
 }
 
 const controlDb = drizzle(sqlite, { schema });

@@ -29,7 +29,6 @@ export default function TenantSetup() {
     address: activeTenant?.address || '',
     phone: activeTenant?.phone || '',
     invoicePrefix: activeTenant?.invoicePrefix || '',
-    industry: '',
     businessModel: 'retail_store',
     staffSize: '1-5',
     monthlyOrdersEstimate: '0-300',
@@ -64,7 +63,6 @@ export default function TenantSetup() {
           defaultLanguage: 'vi',
           insights: {
             businessModel: formData.businessModel,
-            industry: formData.industry,
             staffSize: formData.staffSize,
             monthlyOrdersEstimate: formData.monthlyOrdersEstimate,
             salesChannels: formData.salesChannels,
@@ -232,15 +230,6 @@ export default function TenantSetup() {
                   <div className="mt-10 rounded-lg border border-slate-100 bg-slate-50 p-6 space-y-5">
                     <h3 className="text-section-title">Thông tin insight cửa hàng</h3>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <label>Ngành hàng chính</label>
-                        <Input
-                          value={formData.industry}
-                          onChange={e => setFormData({ ...formData, industry: e.target.value })}
-                          className="h-11 rounded-lg border-slate-200 bg-white"
-                          placeholder="Ví dụ: Tạp hóa, F&B, thời trang..."
-                        />
-                      </div>
                       <div className="space-y-2">
                         <label>Mô hình kinh doanh</label>
                         <select

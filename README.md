@@ -44,7 +44,7 @@ Không bật redirect HTTPS ở origin. Nếu Cloudflare đang để chế độ
 
 Nếu đổi hostname hoặc cổng, đặt `HKDPLUS_HOSTNAME`, `HKDPLUS_PUBLIC_URL`, `CORS_ORIGINS`, `WEB_HTTP_PORT` tương ứng trước khi chạy Compose. Không dùng lại volume SQLite cũ cho profile PostgreSQL; đây là deployment SaaS riêng.
 
-Online SaaS không cho khách tự đăng ký tenant. Lần đầu, điền `ADMIN_BOOTSTRAP_EMAIL` và `ADMIN_BOOTSTRAP_PASSWORD` trong `.env`, khởi động stack rồi đăng nhập khu vực quản trị nền tảng để tạo tenant và tài khoản owner thủ công. Sau khi platform admin đã được tạo, có thể bỏ mật khẩu bootstrap khỏi môi trường; các lần khởi động sau sẽ không tạo lại admin. Nếu để placeholder secret, API production sẽ từ chối khởi động.
+Online SaaS cho phép khách tạo tenant tại `/register`. Mỗi tenant mới mặc định nhận 15 ngày dùng thử, gói mặc định 1 user và sau khi hết hạn sẽ bị khóa tính năng cho đến khi platform admin gia hạn. Giá gói lấy từ mục `Quản lý gói` trong `/admin` (mức khởi tạo tham chiếu là 100.000đ/tháng, tương đương 1.200.000đ/năm cho 1 user). Lần đầu, điền `ADMIN_BOOTSTRAP_EMAIL` và `ADMIN_BOOTSTRAP_PASSWORD` trong `.env`, khởi động stack rồi đăng nhập khu vực quản trị nền tảng. Sau khi platform admin đã được tạo, có thể bỏ mật khẩu bootstrap khỏi môi trường; các lần khởi động sau sẽ không tạo lại admin. Nếu để placeholder secret, API production sẽ từ chối khởi động.
 
 Không sao chép file `.env` phát triển vào production. Các secret như `POSTGRES_PASSWORD`, `JWT_SECRET`, `HKDPLUS_INSTANCE_SECRET` và `HKDPLUS_SETUP_TOKEN` phải là giá trị riêng của instance. Không commit file `.env`.
 

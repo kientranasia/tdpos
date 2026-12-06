@@ -1,11 +1,43 @@
 import { NavLink, Outlet, useLocation, Navigate, useNavigate } from 'react-router-dom';
-import { Home, ShoppingCart, Package, Users, Truck, Wallet, LogOut, Receipt, Settings, PanelLeftClose, PanelLeftOpen, UserRound, BookText, Menu, ClipboardList, ClipboardCheck, BarChart3, RotateCcw, PackageX, HandCoins } from 'lucide-react';
+import { Home, ShoppingCart, Package, Users, Truck, Wallet, LogOut, Receipt, Settings, PanelLeftClose, PanelLeftOpen, UserRound, BookText, Menu, ClipboardList, ClipboardCheck, BarChart3, RotateCcw, PackageX, HandCoins, LockKeyhole, Clock3 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { useState } from 'react';
 import { authApi } from '../../lib/api';
 import { firstAllowedPath, isMenuAllowed, canAccessPath } from '../../lib/permissions';
 import BrandMark from '../BrandMark';
 import NotificationBell from './NotificationBell';
+
+function SubscriptionLocked({ tenant, onLogout }: { tenant: NonNullable<ReturnType<typeof useApp>['activeTenant']>; onLogout: () => void }) {
+  const trialEnd = tenant.trialEndAt ? new Date(tenant.trialEndAt) : null;
+  const expiryLabel = trialEnd && !Number.isNaN(trialEnd.getTime())
+    ? trialEnd.toLocaleDateString('vi-VN')
+    : 'đã hết hạn';
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-8">
+      <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-xl shadow-slate-200/60 sm:p-10">
+        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-amber-50 text-amber-600">
+          <LockKeyhole className="h-8 w-8" />
+        </div>
+        <p className="mt-6 text-xs font-bold uppercase tracking-[0.16em] text-sky-600">{tenant.name || 'HKD Smart'}</p>
+        <h1 className="mt-2 text-2xl font-black tracking-tight text-slate-900">Tính năng đang tạm khóa</h1>
+        <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-slate-500">
+          Thời gian dùng thử hoặc gói dịch vụ của cửa hàng đã hết hạn. Vui lòng liên hệ quản trị viên để kích hoạt tiếp.
+        </p>
+        <div className="mt-6 grid gap-3 text-left sm:grid-cols-2">
+          <div className="rounded-2xl bg-slate-50 p-4">
+            <p className="text-xs text-slate-500">Ngày kết thúc</p>
+            <p className="mt-1 flex items-center gap-2 font-bold text-slate-800"><Clock3 className="h-4 w-4 text-sky-600" />{expiryLabel}</p>
+          </div>
+          <div className="rounded-2xl bg-slate-50 p-4">
+            <p className="text-xs text-slate-500">Gói đang chọn</p>
+            <p className="mt-1 font-bold text-slate-800">{tenant.packageName || tenant.packageCode || 'Starter 1'} · {tenant.maxUsers || 1} user</p>
+          </div>
+        </div>
+        <button type="button" onClick={onLogout} className="mt-7 h-11 w-full rounded-xl bg-sky-600 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-sky-700">Đăng xuất</button>
+      </div>
+    </div>
+  );
+}
 
 export default function MobileLayout() {
   const { activeTenant, currentUser, loading, setActiveTenant, setCurrentUser, setPermissions, products, permissions } = useApp();
@@ -26,6 +58,18 @@ export default function MobileLayout() {
     return <Navigate to="/login" replace />;
   }
 
+  const handleLogout = () => {
+    authApi.clearSession();
+    setActiveTenant(null);
+    setCurrentUser(null);
+    setPermissions(null);
+    navigate('/login');
+  };
+
+  if (activeTenant.accessBlocked) {
+    return <SubscriptionLocked tenant={activeTenant} onLogout={handleLogout} />;
+  }
+
   if (!canAccessPath(currentUser.role, location.pathname, permissions)) {
     return <Navigate to={firstAllowedPath(currentUser.role, permissions)} replace />;
   }
@@ -35,14 +79,6 @@ export default function MobileLayout() {
   if (activeTenant.status === 'pending_setup' && location.pathname !== '/onboarding') {
     return <Navigate to="/onboarding" replace />;
   }
-
-  const handleLogout = () => {
-    authApi.clearSession();
-    setActiveTenant(null);
-    setCurrentUser(null);
-    setPermissions(null);
-    navigate('/login');
-  };
 
   const menuSections = [
     {
