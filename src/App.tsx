@@ -8,6 +8,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
 import { useApp } from './context/AppContext';
 import InstallAppPrompt from './components/pwa/InstallAppPrompt';
+import RouteErrorBoundary from './components/RouteErrorBoundary';
 
 const MobileLayout = lazy(() => import('./components/layout/MobileLayout'));
 const LandingPage = lazy(() => import('./pages/LandingPage'));
@@ -72,36 +73,38 @@ export default function App() {
       <TenantBranding />
       <BrowserRouter>
         <Suspense fallback={<RouteLoading />}>
-          <Routes>
-            <Route path="/" element={<LandingPage />} />
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Login isRegister />} />
-            <Route path="/onboarding" element={<TenantSetup />} />
-            <Route path="/admin" element={<AdminPanel />} />
+          <RouteErrorBoundary>
+            <Routes>
+              <Route path="/" element={<LandingPage />} />
+              <Route path="/login" element={<Login />} />
+              <Route path="/register" element={<Login isRegister />} />
+              <Route path="/onboarding" element={<TenantSetup />} />
+              <Route path="/admin" element={<AdminPanel />} />
 
-            <Route path="/app" element={<MobileLayout />}>
-              <Route index element={<Navigate to="/app/dashboard" replace />} />
-              <Route path="dashboard" element={<Dashboard />} />
-              <Route path="pos" element={<POS />} />
-              <Route path="inventory" element={<Inventory />} />
-              <Route path="stock-check" element={<StockCheck />} />
-              <Route path="inventory-operations" element={<InventoryOperations />} />
-              <Route path="customers" element={<Partners />} />
-              <Route path="customers/:id" element={<CustomerDetail />} />
-              <Route path="debt" element={<Debt />} />
-              <Route path="cashbook" element={<Cashbook />} />
-              <Route path="reports" element={<Reports />} />
-              <Route path="purchases" element={<Purchases />} />
-              <Route path="purchase-returns" element={<PurchaseReturns />} />
-              <Route path="suppliers" element={<Partners />} />
-              <Route path="suppliers/:id" element={<SupplierDetail />} />
-              <Route path="invoices" element={<Invoices />} />
-              <Route path="returns" element={<SalesReturns />} />
-              <Route path="settings" element={<Settings />} />
-              <Route path="subscription" element={<Navigate to="/app/settings" replace />} />
-              <Route path="more" element={<MoreMenu />} />
-            </Route>
-          </Routes>
+              <Route path="/app" element={<MobileLayout />}>
+                <Route index element={<Navigate to="/app/dashboard" replace />} />
+                <Route path="dashboard" element={<Dashboard />} />
+                <Route path="pos" element={<POS />} />
+                <Route path="inventory" element={<Inventory />} />
+                <Route path="stock-check" element={<StockCheck />} />
+                <Route path="inventory-operations" element={<InventoryOperations />} />
+                <Route path="customers" element={<Partners />} />
+                <Route path="customers/:id" element={<CustomerDetail />} />
+                <Route path="debt" element={<Debt />} />
+                <Route path="cashbook" element={<Cashbook />} />
+                <Route path="reports" element={<Reports />} />
+                <Route path="purchases" element={<Purchases />} />
+                <Route path="purchase-returns" element={<PurchaseReturns />} />
+                <Route path="suppliers" element={<Partners />} />
+                <Route path="suppliers/:id" element={<SupplierDetail />} />
+                <Route path="invoices" element={<Invoices />} />
+                <Route path="returns" element={<SalesReturns />} />
+                <Route path="settings" element={<Settings />} />
+                <Route path="subscription" element={<Navigate to="/app/settings" replace />} />
+                <Route path="more" element={<MoreMenu />} />
+              </Route>
+            </Routes>
+          </RouteErrorBoundary>
         </Suspense>
         <InstallAppPrompt />
       </BrowserRouter>

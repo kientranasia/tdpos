@@ -120,8 +120,8 @@ export const unitsApi = {
 export const productsApi = {
   list: (tenantId?: string, filters?: { category?: string; search?: string; productType?: 'standard' | 'combo' }) =>
     request<any[]>('/products', { params: { tenantId: tenantId || '', ...filters } }),
-  listPage: (tenantId?: string, filters?: { category?: string; search?: string; productType?: 'standard' | 'combo' | 'all'; status?: 'active' | 'inactive' | 'all'; limit?: number; offset?: number }) =>
-    request<{ items: any[]; total: number; offset: number; limit: number }>('/products', {
+  listPage: async (tenantId?: string, filters?: { category?: string; search?: string; productType?: 'standard' | 'combo' | 'all'; status?: 'active' | 'inactive' | 'all'; limit?: number; offset?: number }) => {
+    const response = await request<any>('/products', {
       params: Object.fromEntries([
         ['tenantId', tenantId || ''],
         ['includeMeta', 'true'],
@@ -129,7 +129,26 @@ export const productsApi = {
           .filter(([, value]) => value !== undefined && value !== null)
           .map(([key, value]) => [key, String(value)]),
       ]),
-    }),
+    });
+    // Older production API builds return the product array directly even when
+    // includeMeta=true. Normalize both response formats so pages can always
+    // safely consume result.items and a deployment mismatch cannot crash React.
+    if (Array.isArray(response)) {
+      return {
+        items: response,
+        total: response.length,
+        offset: Number(filters?.offset) || 0,
+        limit: Number(filters?.limit) || response.length,
+      };
+    }
+    const items = Array.isArray(response?.items) ? response.items : [];
+    return {
+      items,
+      total: Number.isFinite(Number(response?.total)) ? Number(response.total) : items.length,
+      offset: Number.isFinite(Number(response?.offset)) ? Number(response.offset) : Number(filters?.offset) || 0,
+      limit: Number.isFinite(Number(response?.limit)) ? Number(response.limit) : Number(filters?.limit) || items.length,
+    };
+  },
   summary: (tenantId?: string) => request<{ total: number; totalStock: number; stockValue: number; lowStock: number }>('/products/summary', { params: { tenantId: tenantId || '' } }),
   get: (id: string) => request<any>(`/products/${id}`),
   create: (data: any) => request<any>('/products', { method: 'POST', body: data }),
