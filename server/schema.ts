@@ -701,6 +701,7 @@ export const packages = sqliteTable('packages', {
   name: text('name').notNull(),
   maxUsers: integer('max_users').notNull(),
   priceMonthly: real('price_monthly').notNull(),
+  isPermanent: integer('is_permanent', { mode: 'boolean' }).notNull().default(false),
   isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
   status: text('status', { enum: ['active', 'inactive'] }).notNull().default('active'),
   createdAt: text('created_at').notNull(),

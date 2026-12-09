@@ -733,6 +733,7 @@ export const packages = pgTable('packages', {
   name: text('name').notNull(),
   maxUsers: integer('max_users').notNull(),
   priceMonthly: real('price_monthly').notNull(),
+  isPermanent: integer('is_permanent').notNull().default(0),
   isDefault: integer('is_default').notNull().default(0),
   status: text('status', { enum: ['active', 'inactive'] }).notNull().default('active'),
   createdAt: text('created_at').notNull(),

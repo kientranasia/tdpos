@@ -100,6 +100,10 @@ sqlite.prepare("UPDATE tenants SET name = 'HKDPlus Demo', legal_name = 'Hộ kin
 sqlite.prepare("UPDATE users SET email = 'owner@hkdplus.local' WHERE email = 'owner@tdpos.vn' AND id = 'user-owner-demo'").run();
 }
 
+if (sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'packages'").get()) {
+  addColumnIfMissing('packages', 'is_permanent', 'is_permanent INTEGER NOT NULL DEFAULT 0');
+}
+
 // Legacy local backups were created before backup ownership metadata existed.
 // Only backfill when this is a single-tenant offline instance; never guess an
 // owner in a hosted multi-tenant database.
@@ -438,6 +442,7 @@ sqlite.exec(`
     name TEXT NOT NULL,
     max_users INTEGER NOT NULL,
     price_monthly REAL NOT NULL,
+    is_permanent INTEGER NOT NULL DEFAULT 0,
     is_default INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
     created_at TEXT NOT NULL
@@ -949,9 +954,9 @@ const defaultPackage = sqlite.prepare(`SELECT id FROM packages WHERE code = ?`).
 if (!defaultPackage) {
   const now = new Date().toISOString();
   sqlite.prepare(`
-    INSERT INTO packages (id, code, name, max_users, price_monthly, is_default, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run('pkg-starter-1', 'starter_1', 'Starter 1', 1, DEFAULT_PACKAGE_PRICE_MONTHLY, 1, 'active', now);
+    INSERT INTO packages (id, code, name, max_users, price_monthly, is_permanent, is_default, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run('pkg-starter-1', 'starter_1', 'Starter 1', 1, DEFAULT_PACKAGE_PRICE_MONTHLY, 0, 1, 'active', now);
 } else if (process.env.OFFLINE_MODE === 'false') {
   sqlite.prepare("UPDATE packages SET price_monthly = ? WHERE code = 'starter_1' AND is_default = 1 AND price_monthly = 150000")
     .run(DEFAULT_PACKAGE_PRICE_MONTHLY);

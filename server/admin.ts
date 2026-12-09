@@ -64,6 +64,60 @@ const writeAuditLog = async (adminId: string, action: string, entityType: string
 
 const tenantRows = async () => await db.select().from(schema.tenants).all();
 const tenantDatabase = (tenantId: string) => tenantRegistry.ensureTenantDatabase(tenantId).db;
+const isPermanentPackage = (pkg: any) => Boolean(pkg?.isPermanent);
+const nextSubscriptionYear = (from = Date.now()) => new Date(from + 365 * 24 * 60 * 60 * 1000).toISOString();
+
+const syncTenantPackage = async (tenant: any, pkg: any, actorId: string, activate: boolean) => {
+  const now = new Date().toISOString();
+  const permanent = isPermanentPackage(pkg);
+  const tenantUpdates: Record<string, any> = {
+    packageCode: pkg.code,
+    packageName: pkg.name,
+    maxUsers: Number(pkg.maxUsers),
+    packagePriceMonthly: Number(pkg.priceMonthly),
+    subscriptionPriceMonthly: Number(pkg.priceMonthly),
+    subscriptionPlan: 'yearly',
+  };
+  if (activate || permanent) {
+    tenantUpdates.status = 'active';
+    tenantUpdates.subscriptionStatus = 'active';
+    tenantUpdates.subscriptionStartAt = now;
+    tenantUpdates.subscriptionEndAt = permanent ? null : nextSubscriptionYear();
+  }
+  await db.update(schema.tenants).set(tenantUpdates).where(eq(schema.tenants.id, tenant.id)).run();
+
+  const existingSubscription = await db.select().from(schema.subscriptions)
+    .where(eq(schema.subscriptions.tenantId, tenant.id)).get();
+  if (existingSubscription) {
+    const subscriptionUpdates: Record<string, any> = { priceMonthly: Number(pkg.priceMonthly) };
+    if (activate || permanent) {
+      Object.assign(subscriptionUpdates, {
+        plan: 'yearly',
+        status: 'active',
+        startAt: now,
+        endAt: permanent ? null : nextSubscriptionYear(),
+        reviewedBy: actorId,
+        reviewedAt: now,
+        note: permanent ? 'Gói vĩnh viễn được cấp bởi quản trị viên.' : 'Gói được cấp bởi quản trị viên.',
+      });
+    }
+    await db.update(schema.subscriptions).set(subscriptionUpdates).where(eq(schema.subscriptions.id, existingSubscription.id)).run();
+  } else if (activate || permanent) {
+    await db.insert(schema.subscriptions).values({
+      id: uuid(),
+      tenantId: tenant.id,
+      plan: 'yearly',
+      priceMonthly: Number(pkg.priceMonthly),
+      status: 'active',
+      note: permanent ? 'Gói vĩnh viễn được cấp bởi quản trị viên.' : 'Gói được cấp bởi quản trị viên.',
+      startAt: now,
+      endAt: permanent ? null : nextSubscriptionYear(),
+      reviewedBy: actorId,
+      reviewedAt: now,
+      createdAt: now,
+    }).run();
+  }
+};
 
 const tenantOperationalStats = async (tenantId: string) => {
   const tenantDb = tenantDatabase(tenantId);
@@ -253,11 +307,15 @@ router.get('/packages', async (req, res) => {
 router.post('/packages', async (req, res) => {
   try {
     if (!ensureAdminRole(req, res, ['super_admin'])) return;
-    const { code, name, maxUsers, priceMonthly, isDefault } = req.body;
-    if (!code || !name || !maxUsers || !priceMonthly) {
-      return res.status(400).json({ error: 'code, name, maxUsers, priceMonthly are required' });
+    const { code, name, maxUsers, priceMonthly, isPermanent, isDefault } = req.body;
+    const normalizedCode = String(code || '').trim();
+    const normalizedName = String(name || '').trim();
+    const parsedMaxUsers = Number(maxUsers);
+    const parsedPriceMonthly = Number(priceMonthly);
+    if (!normalizedCode || !normalizedName || !Number.isInteger(parsedMaxUsers) || parsedMaxUsers < 1 || !Number.isFinite(parsedPriceMonthly) || parsedPriceMonthly < 0) {
+      return res.status(400).json({ error: 'code, name, maxUsers hợp lệ và priceMonthly không âm là bắt buộc' });
     }
-    const exists = await db.select().from(schema.packages).where(eq(schema.packages.code, code)).get();
+    const exists = await db.select().from(schema.packages).where(eq(schema.packages.code, normalizedCode)).get();
     if (exists) return res.status(400).json({ error: 'Package code already exists' });
 
     if (isDefault) {
@@ -266,10 +324,11 @@ router.post('/packages', async (req, res) => {
 
     const created = {
       id: uuid(),
-      code,
-      name,
-      maxUsers: Number(maxUsers),
-      priceMonthly: Number(priceMonthly),
+      code: normalizedCode,
+      name: normalizedName,
+      maxUsers: parsedMaxUsers,
+      priceMonthly: parsedPriceMonthly,
+      isPermanent: Boolean(isPermanent),
       isDefault: Boolean(isDefault),
       status: 'active' as const,
       createdAt: new Date().toISOString(),
@@ -290,24 +349,34 @@ router.patch('/packages/:id', async (req, res) => {
     if (!existing) return res.status(404).json({ error: 'Package not found' });
 
     const updates: any = {};
-    for (const field of ['code', 'name', 'maxUsers', 'priceMonthly', 'isDefault', 'status']) {
+    for (const field of ['code', 'name', 'maxUsers', 'priceMonthly', 'isPermanent', 'isDefault', 'status']) {
       if (req.body?.[field] !== undefined) updates[field] = req.body[field];
     }
     if (updates.maxUsers !== undefined) updates.maxUsers = Number(updates.maxUsers);
     if (updates.priceMonthly !== undefined) updates.priceMonthly = Number(updates.priceMonthly);
+    if (updates.code !== undefined) updates.code = String(updates.code).trim();
+    if (updates.name !== undefined) updates.name = String(updates.name).trim();
+    if (updates.isPermanent !== undefined) updates.isPermanent = Boolean(updates.isPermanent);
+    if (updates.status === 'suspended') updates.status = 'inactive';
+    if (updates.maxUsers !== undefined && (!Number.isInteger(updates.maxUsers) || updates.maxUsers < 1)) return res.status(400).json({ error: 'maxUsers không hợp lệ' });
+    if (updates.priceMonthly !== undefined && (!Number.isFinite(updates.priceMonthly) || updates.priceMonthly < 0)) return res.status(400).json({ error: 'priceMonthly không hợp lệ' });
+    if (updates.code && updates.code !== existing.code) {
+      const duplicate = await db.select({ id: schema.packages.id }).from(schema.packages).where(eq(schema.packages.code, updates.code)).get();
+      if (duplicate) return res.status(400).json({ error: 'Package code already exists' });
+    }
     if (updates.isDefault === true) {
       await db.update(schema.packages).set({ isDefault: false }).run();
     }
 
     await db.update(schema.packages).set(updates).where(eq(schema.packages.id, req.params.id)).run();
     const nextCode = updates.code ?? existing.code;
-    const tenantUpdates = {
-      packageCode: nextCode,
-      packageName: updates.name ?? existing.name,
-      maxUsers: updates.maxUsers ?? existing.maxUsers,
-      packagePriceMonthly: updates.priceMonthly ?? existing.priceMonthly,
-    };
-    await db.update(schema.tenants).set(tenantUpdates).where(eq(schema.tenants.packageCode, existing.code)).run();
+    const nextPackage = { ...existing, ...updates, code: nextCode };
+    const affectedTenants = await db.select().from(schema.tenants).where(eq(schema.tenants.packageCode, existing.code)).all();
+    for (const tenant of affectedTenants) {
+      const changedPermanence = isPermanentPackage(nextPackage) !== isPermanentPackage(existing);
+      await syncTenantPackage(tenant, nextPackage, req.user.id, changedPermanence);
+      tenantRegistry.syncTenantRecord(tenant.id);
+    }
     const updated = await db.select().from(schema.packages).where(eq(schema.packages.id, req.params.id)).get();
     writeAuditLog(req.user.id, 'package_updated', 'package', req.params.id, undefined, req.body);
     res.json(updated);
@@ -492,7 +561,8 @@ router.post('/tenants', async (req, res) => {
       return res.status(400).json({ error: 'Gói dịch vụ không tồn tại.' });
     }
     const selectedPackagePriceMonthly = Number(selectedPackage?.priceMonthly ?? DEFAULT_PACKAGE_PRICE_MONTHLY);
-    const isTrial = tenantData.status === 'trial';
+    const isPermanent = isPermanentPackage(selectedPackage);
+    const isTrial = tenantData.status === 'trial' && !isPermanent;
     const trialStartAt = isTrial ? now : null;
     const trialEndAt = isTrial ? new Date(Date.now() + DEFAULT_TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString() : null;
 
@@ -510,7 +580,7 @@ router.post('/tenants', async (req, res) => {
       timezone: tenantData.timezone || 'Asia/Ho_Chi_Minh',
       currency: tenantData.currency || 'VND',
       invoicePrefix: tenantData.invoicePrefix || 'INV',
-      status: tenantData.status || 'active',
+      status: isTrial ? 'trial' : 'active',
       trialStartAt,
       trialEndAt,
       subscriptionStatus: isTrial ? 'trial' as const : 'active' as const,
@@ -520,6 +590,8 @@ router.post('/tenants', async (req, res) => {
       packageName: selectedPackage?.name || 'Starter 1',
       maxUsers: selectedPackage?.maxUsers || 1,
       packagePriceMonthly: selectedPackagePriceMonthly,
+      subscriptionStartAt: isTrial ? null : now,
+      subscriptionEndAt: isTrial || isPermanent ? null : nextSubscriptionYear(),
       settings: tenantData.settings ? JSON.stringify(tenantData.settings) : null,
       createdAt: now,
     };
@@ -546,7 +618,7 @@ router.post('/tenants', async (req, res) => {
           status: 'active',
           note: 'Created directly by platform admin.',
           startAt: now,
-          endAt: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+          endAt: isPermanent ? null : nextSubscriptionYear(),
           reviewedBy: req.user.id,
           reviewedAt: now,
           createdAt: now,
@@ -577,18 +649,19 @@ router.post('/tenants', async (req, res) => {
 router.patch('/tenants/:id', async (req, res) => {
   try {
     if (!ensureAdminRole(req, res, ['super_admin'])) return;
+    const existingTenant = await db.select().from(schema.tenants).where(eq(schema.tenants.id, req.params.id)).get();
+    if (!existingTenant) return res.status(404).json({ error: 'Tenant not found' });
     const updates: Record<string, any> = {};
     for (const field of ['name', 'legalName', 'address', 'province', 'district', 'ward', 'phone', 'email', 'taxInfo', 'invoicePrefix', 'logoUrl', 'status', 'subscriptionStatus', 'subscriptionPlan', 'subscriptionPriceMonthly', 'subscriptionStartAt', 'subscriptionEndAt']) {
       if (req.body?.[field] !== undefined) updates[field] = req.body[field];
     }
     if (req.body?.settings !== undefined) updates.settings = req.body.settings;
     if (req.body?.packageCode !== undefined) updates.packageCode = String(req.body.packageCode).trim();
+    let selectedPackage: any = null;
     if (updates.packageCode) {
       const selected = await db.select().from(schema.packages).where(eq(schema.packages.code, updates.packageCode)).get();
       if (!selected) return res.status(400).json({ error: 'Invalid packageCode' });
-      updates.packageName = selected.name;
-      updates.maxUsers = selected.maxUsers;
-      updates.packagePriceMonthly = selected.priceMonthly;
+      selectedPackage = selected;
     }
     if (updates.logoUrl !== undefined) {
       const logoUrl = String(updates.logoUrl || '').trim();
@@ -602,13 +675,18 @@ router.patch('/tenants/:id', async (req, res) => {
       updates.settings = serializedSettings;
     }
     if (!Object.keys(updates).length) return res.status(400).json({ error: 'No valid fields to update' });
-    await db.update(schema.tenants).set(updates)
-      .where(eq(schema.tenants.id, req.params.id)).run();
+    if (selectedPackage) {
+      await syncTenantPackage(existingTenant, selectedPackage, req.user.id, true);
+      delete updates.packageCode;
+    }
+    if (Object.keys(updates).length) {
+      await db.update(schema.tenants).set(updates)
+        .where(eq(schema.tenants.id, req.params.id)).run();
+    }
     tenantRegistry.syncTenantRecord(req.params.id);
 
     const updated = await db.select().from(schema.tenants)
       .where(eq(schema.tenants.id, req.params.id)).get();
-    if (!updated) return res.status(404).json({ error: 'Tenant not found' });
     writeAuditLog(req.user.id, 'tenant_updated', 'tenant', req.params.id, req.params.id, req.body);
 
     res.json({
@@ -828,19 +906,43 @@ router.get('/subscriptions', async (req, res) => {
   try {
     if (!ensureAdminRole(req, res, ['super_admin', 'admin', 'support'])) return;
     const { status } = req.query;
-    let subscriptions = await db.select().from(schema.subscriptions)
-      .orderBy(desc(schema.subscriptions.createdAt)).all();
-    if (status && status !== 'all') {
-      subscriptions = subscriptions.filter((s) => s.status === status);
-    }
-    const enriched = await Promise.all(subscriptions.map(async (sub) => {
-      const tenant = await db.select().from(schema.tenants).where(eq(schema.tenants.id, sub.tenantId)).get();
-      return { ...sub, tenantName: tenant?.name || 'Unknown', tenantStatus: tenant?.status || 'unknown' };
-    }));
+    const [allTenants, allSubscriptions, allPackages] = await Promise.all([
+      db.select().from(schema.tenants).orderBy(desc(schema.tenants.createdAt)).all(),
+      db.select().from(schema.subscriptions).orderBy(desc(schema.subscriptions.createdAt)).all(),
+      db.select().from(schema.packages).all(),
+    ]);
+    const packageByCode = new Map<string, any>(allPackages.map((pkg: any) => [pkg.code, pkg] as [string, any]));
+    const subscriptionByTenant = new Map<string, any>(allSubscriptions.map((sub: any) => [sub.tenantId, sub] as [string, any]));
+    const enriched = allTenants.map((tenant) => {
+      const sub = subscriptionByTenant.get(tenant.id);
+      const pkg = packageByCode.get(tenant.packageCode);
+      const effectiveStatus = sub?.status || tenant.subscriptionStatus || (tenant.status === 'trial' ? 'trial' : tenant.status);
+      return {
+        ...(sub || {}),
+        id: sub?.id || `tenant-${tenant.id}`,
+        tenantId: tenant.id,
+        tenantName: tenant.name || 'Unknown',
+        tenantStatus: tenant.status || 'unknown',
+        plan: sub?.plan || tenant.subscriptionPlan || 'yearly',
+        priceMonthly: sub?.priceMonthly ?? tenant.packagePriceMonthly ?? DEFAULT_PACKAGE_PRICE_MONTHLY,
+        status: effectiveStatus,
+        startAt: sub?.startAt || tenant.subscriptionStartAt || tenant.trialStartAt || null,
+        endAt: sub?.endAt !== undefined ? sub.endAt : (isPermanentPackage(pkg) ? null : (tenant.subscriptionEndAt || tenant.trialEndAt || null)),
+        packageCode: tenant.packageCode,
+        packageName: tenant.packageName || pkg?.name || tenant.packageCode,
+        isPermanent: isPermanentPackage(pkg),
+      };
+    });
+    const tenantIds = new Set(allTenants.map((tenant) => tenant.id));
+    const orphanSubscriptions = allSubscriptions
+      .filter((sub) => !tenantIds.has(sub.tenantId))
+      .map((sub) => ({ ...sub, tenantName: 'Unknown', tenantStatus: 'unknown' }));
+    let filtered = [...enriched, ...orphanSubscriptions];
+    if (status && status !== 'all') filtered = filtered.filter((s) => s.status === status);
     // Older admin-created tenants were incorrectly stored as pending_review.
     // They are already active/trial tenants, so normalize them once and keep
     // the approval workflow only for genuinely pending subscriptions.
-    const legacyAdminSubscriptions = enriched.filter((sub) => sub.status === 'pending_review' && ['active', 'trial'].includes(sub.tenantStatus));
+    const legacyAdminSubscriptions = filtered.filter((sub) => sub.status === 'pending_review' && ['active', 'trial'].includes(sub.tenantStatus) && !String(sub.id).startsWith('tenant-'));
     for (const sub of legacyAdminSubscriptions) {
       const now = new Date().toISOString();
       await db.update(schema.subscriptions).set({
@@ -853,7 +955,7 @@ router.get('/subscriptions', async (req, res) => {
       await db.update(schema.tenants).set({ subscriptionStatus: 'active' }).where(eq(schema.tenants.id, sub.tenantId)).run();
       writeAuditLog(req.user.id, 'subscription_auto_activated', 'subscription', sub.id, sub.tenantId, { reason: 'admin_created_tenant' });
     }
-    res.json(enriched.map((sub) => legacyAdminSubscriptions.some((legacy) => legacy.id === sub.id) ? { ...sub, status: 'active', note: 'Auto-activated for an existing admin-created tenant.' } : sub));
+    res.json(filtered.map((sub) => legacyAdminSubscriptions.some((legacy) => legacy.id === sub.id) ? { ...sub, status: 'active', note: 'Auto-activated for an existing admin-created tenant.' } : sub));
   } catch (err) {
     console.error('GET /api/admin/subscriptions error:', err);
     res.status(500).json({ error: 'Internal server error' });
@@ -873,7 +975,9 @@ router.post('/subscriptions/:tenantId/review', async (req, res) => {
     if (!tenant) return res.status(404).json({ error: 'Tenant not found' });
 
     const now = new Date().toISOString();
-    const nextYear = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+    const packageForTenant = await db.select().from(schema.packages).where(eq(schema.packages.code, tenant.packageCode)).get();
+    const permanent = isPermanentPackage(packageForTenant);
+    const nextYear = permanent ? null : nextSubscriptionYear();
     const tenantPriceMonthly = Number(tenant.packagePriceMonthly ?? DEFAULT_PACKAGE_PRICE_MONTHLY);
 
     let subscription = await db.select().from(schema.subscriptions)
@@ -933,9 +1037,11 @@ router.post('/subscriptions/:tenantId/renew', async (req, res) => {
     if (!ensureAdminRole(req, res, ['super_admin', 'admin'])) return;
     const { tenantId } = req.params;
     const now = new Date().toISOString();
-    const nextYear = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
     const tenant = await db.select().from(schema.tenants).where(eq(schema.tenants.id, tenantId)).get();
     if (!tenant) return res.status(404).json({ error: 'Tenant not found' });
+    const packageForTenant = await db.select().from(schema.packages).where(eq(schema.packages.code, tenant.packageCode)).get();
+    const permanent = isPermanentPackage(packageForTenant);
+    const nextYear = permanent ? null : nextSubscriptionYear();
     const tenantPriceMonthly = Number(tenant.packagePriceMonthly ?? DEFAULT_PACKAGE_PRICE_MONTHLY);
 
     await db.update(schema.tenants).set({

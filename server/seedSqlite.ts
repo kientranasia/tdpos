@@ -229,6 +229,7 @@ sqlite.exec(`
     name TEXT NOT NULL,
     max_users INTEGER NOT NULL,
     price_monthly REAL NOT NULL,
+    is_permanent INTEGER NOT NULL DEFAULT 0,
     is_default INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
     created_at TEXT NOT NULL
@@ -266,9 +267,9 @@ const defaultMaxUsers = OFFLINE_MODE ? 25 : 1;
 if (!existingStarterPackage) {
   const now = new Date().toISOString();
   sqlite.prepare(`
-    INSERT INTO packages (id, code, name, max_users, price_monthly, is_default, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run('pkg-starter-1', 'starter_1', 'Starter 1', defaultMaxUsers, DEFAULT_PACKAGE_PRICE_MONTHLY, 1, 'active', now);
+    INSERT INTO packages (id, code, name, max_users, price_monthly, is_permanent, is_default, status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run('pkg-starter-1', 'starter_1', 'Starter 1', defaultMaxUsers, DEFAULT_PACKAGE_PRICE_MONTHLY, 0, 1, 'active', now);
 } else if (OFFLINE_MODE) {
   sqlite.prepare("UPDATE packages SET max_users = ? WHERE code = 'starter_1' AND max_users < ?").run(defaultMaxUsers, defaultMaxUsers);
 }

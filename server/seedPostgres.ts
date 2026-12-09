@@ -85,6 +85,7 @@ export const seedPostgres = async () => {
     name: 'Starter 1',
     maxUsers: 1,
     priceMonthly: DEFAULT_PACKAGE_PRICE_MONTHLY,
+    isPermanent: 0,
     isDefault: true,
     status: 'active',
     createdAt: new Date().toISOString(),
